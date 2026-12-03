@@ -215,3 +215,63 @@ test("a click on a non-route link keeps normal navigation", () => {
   assert.equal(prevented, false, "an unknown path must not be swallowed by the router")
   router.destroy()
 })
+
+test("mounting a second container tears the first one down", async () => {
+  installDom()
+  ;(globalThis as Record<string, unknown>).window = { addEventListener() {}, removeEventListener() {} }
+  const location = { pathname: "/a", hash: "", search: "", origin: "http://localhost" }
+  ;(globalThis as Record<string, unknown>).location = location
+  ;(globalThis as Record<string, unknown>).history = {
+    pushState(_state: unknown, _title: string, to: string) {
+      location.pathname = to
+    },
+  }
+  const { tags } = await import("../src/tags.ts")
+  const router = createRouter({
+    "/a": () => tags.section({ id: "a" }, "A") as unknown as Node,
+    "/b": () => tags.section({ id: "b" }, "B") as unknown as Node,
+  })
+
+  const first = document.createElement("div") as unknown as ShimElement
+  router.mount(first as never)
+  assert.equal((first.childNodes[0] as ShimElement).attributes.get("id"), "a")
+
+  const second = document.createElement("div") as unknown as ShimElement
+  router.mount(second as never)
+  assert.equal(first.childNodes.length, 0, "the previous container must not keep a live view")
+  assert.equal((second.childNodes[0] as ShimElement).attributes.get("id"), "a")
+  router.destroy()
+})
+
+test("a mount after destroy renders the current URL", async () => {
+  installDom()
+  ;(globalThis as Record<string, unknown>).window = { addEventListener() {}, removeEventListener() {} }
+  const location = { pathname: "/a", hash: "", search: "", origin: "http://localhost" }
+  ;(globalThis as Record<string, unknown>).location = location
+  ;(globalThis as Record<string, unknown>).history = {
+    pushState(_state: unknown, _title: string, to: string) {
+      location.pathname = to
+    },
+  }
+  const { tags } = await import("../src/tags.ts")
+  const router = createRouter({
+    "/a": () => tags.section({ id: "a" }, "A") as unknown as Node,
+    "/b": () => tags.section({ id: "b" }, "B") as unknown as Node,
+  })
+
+  const container = document.createElement("div") as unknown as ShimElement
+  router.mount(container as never)
+  // destroy() keeps the DOM but must forget what it rendered.
+  router.destroy()
+  assert.equal(container.childNodes.length, 1, "destroy leaves the DOM to the caller")
+
+  // The URL changed while the router was stopped.
+  location.pathname = "/b"
+  router.mount(container as never)
+  assert.equal(
+    (container.childNodes[0] as ShimElement).attributes.get("id"),
+    "b",
+    "a stale rendered path must not block the re-mount",
+  )
+  router.destroy()
+})

@@ -26,8 +26,16 @@ export interface Router {
   resolve(pathname: string): Node
   /** Navigates programmatically. */
   navigate(to: string): void
-  /** Installs the router into a container and starts listening. */
+  /**
+   * Installs the router and renders the current route into `container`, which
+   * becomes the router's view. Mounting a different container tears the previous
+   * one down; the container's DOM is owned by the router until {@link destroy}.
+   */
   mount(container: ParentNode): void
+  /**
+   * Stops routing. The rendered DOM is left in place (the caller may reuse or
+   * remove the container) and a later {@link mount} re-renders from the URL.
+   */
   destroy(): void
 }
 
@@ -232,6 +240,12 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
       renderCurrent()
     },
     mount(target) {
+      if(container !== null && container !== target) {
+        // Moving to another container: the previous one keeps whatever was
+        // rendered into it, which would silently become a second live view.
+        runCleanupsFor(container as unknown as object)
+        container.replaceChildren()
+      }
       container = target
       renderCurrent()
       document.addEventListener("click", onDocumentClick)
@@ -239,7 +253,11 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
     destroy() {
       window.removeEventListener(eventName, onRouteEvent)
       document.removeEventListener("click", onDocumentClick)
+      // Leave the DOM alone (the caller owns the container) but drop the render
+      // state, so a later mount starts from the current URL rather than
+      // believing a stale path is still on screen.
       container = null
+      lastRenderedPath = null
     },
   }
 
