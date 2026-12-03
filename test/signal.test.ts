@@ -585,3 +585,54 @@ test("unmount releases every subscription despite a failing sibling cleanup", as
   count.value = 1
   assert.equal(text.data, before, "the signal must have been unsubscribed")
 })
+
+test("a batch whose effect queues a derived subscriber terminates", () => {
+  // Phase-1/phase-2 draining only took effects in the second phase, so a computed
+  // subscriber queued *by* an effect (it wrote a signal something derives from)
+  // was never taken: the loop spun forever on the main thread.
+  const trigger = new Signal(false)
+  const source = new Signal(0)
+  const doubled = derived(() => source.value * 2)
+
+  const dispose = effect(() => {
+    if(trigger.value) {
+      source.value = 1
+    }
+  })
+
+  batch(() => {
+    trigger.value = true
+  })
+
+  assert.equal(doubled.peek(), 2, "the derived value reflects the effect's write")
+  assert.equal(source.peek(), 1)
+  dispose()
+})
+
+test("an effect that queues a derived subscriber does not spin", () => {
+  // Same shape with two chained derived values, i.e. the queued subscriber has a
+  // downstream computed subscriber of its own.
+  const trigger = new Signal(false)
+  const source = new Signal(1)
+  const doubled = derived(() => source.value * 2)
+  const total = derived(() => doubled.value + 1)
+
+  const dispose = effect(() => {
+    if(trigger.value) {
+      source.value = 5
+    }
+  })
+  const seen: Array<number> = []
+  const observer = effect(() => {
+    seen.push(total.value)
+  })
+
+  batch(() => {
+    trigger.value = true
+  })
+
+  assert.equal(total.peek(), 11)
+  assert.ok(seen.includes(11), `the chain settled (${seen.join(",")})`)
+  dispose()
+  observer()
+})

@@ -71,6 +71,11 @@ export class Signal<T = unknown> {
     }
   }
 
+  /** Whether anything is still subscribed (used by leak tests). */
+  get hasSubscribers(): boolean {
+    return this.#sub !== null
+  }
+
   /** Reads the current value without registering any dependency. */
   peek(): T {
     return this.#data
@@ -405,25 +410,26 @@ const drainPendingSubscribers = (): void => {
   // One run per subscriber per batch, however many of its deps fired.
   const notifiedInBatch = new Set<Subscriber>()
   try {
-    // Phase 1: settle the derived graph.
-    //
-    // Computed subscribers must be drained to a *fixed point* before any effect
-    // runs. Recomputing `doubled` queues `total` (its own computed subscriber),
-    // and an effect that read `source` + `total` would otherwise observe
-    // `doubled`'s new value next to `total`'s old one - then be skipped later
-    // because it already ran in this batch.
-    while(hasComputedPending()) {
-      for(const subscriber of takePending(computedSubscribers.has.bind(computedSubscribers))) {
-        notifiedInBatch.add(subscriber)
-        notify(subscriber)
-      }
-    }
-
-    // Phase 2: one run per effect. An effect that reads two changed signals was
-    // queued twice; a batch is one update round, so the second notification
-    // would observe exactly the same state.
     while(pendingSubscribers.size > 0) {
-      for(const subscriber of takePending((entry) => !computedSubscribers.has(entry))) {
+      // Derived values first, whenever any are pending.
+      //
+      // Computed subscribers must reach a *fixed point* before an effect runs:
+      // recomputing `doubled` queues `total`, and an effect that read `source` +
+      // `total` would otherwise observe `doubled`'s new value next to `total`'s
+      // old one. An effect may also queue a computed subscriber *while* running
+      // (it writes a signal something derives from), so this has to be re-checked
+      // every round - a separate "phase 2" that only took effects could never
+      // drain such a queue and would spin forever.
+      const computed = hasComputedPending()
+      const batch = computed
+          ? takePending(computedSubscribers.has.bind(computedSubscribers))
+          : takePending((entry) => !computedSubscribers.has(entry))
+      // `takePending` always removes what it returns, so the queue strictly
+      // shrinks and the loop terminates.
+      for(const subscriber of batch) {
+        // An effect that reads two changed signals was queued twice; a batch is
+        // one update round, so the second notification would observe the same
+        // state.
         if(notifiedInBatch.has(subscriber)) {
           continue
         }
