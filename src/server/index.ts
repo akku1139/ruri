@@ -3,7 +3,9 @@ import * as http from "node:http"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { RPC_ENDPOINT } from "../rpc.ts"
 export { collectStyles } from "../css.ts"
+export { RPC_ENDPOINT }
 export { createSlot, slotPlaceholder, streamSlots, type Slot } from "./stream.ts"
 export { renderToStream, renderToString } from "./renderToString.ts"
 export { ServerComment, ServerElement, ServerFragment, ServerRaw } from "./element.ts"
@@ -26,6 +28,17 @@ export interface Context {
 }
 
 export type Handler = (context: Context) => ResponseBody | Promise<ResponseBody>
+
+/**
+ * Options for {@link createApp}.
+ */
+export interface AppOptions {
+  /**
+   * Maximum accepted request body size in bytes (default 1 MiB). Bodies above
+   * it are rejected with 413 instead of being buffered in memory.
+   */
+  bodyLimit?: number
+}
 
 export interface StaticOptions {
   prefix?: string
@@ -78,10 +91,38 @@ interface Route {
   handler: Handler
 }
 
-const readBody = async (request: http.IncomingMessage): Promise<string> => {
+/** Default request body limit (1 MiB). */
+export const DEFAULT_BODY_LIMIT: number = 1024 * 1024
+
+/** A request body that cannot be accepted; maps to 413 / 400 instead of 500. */
+export class HttpError extends Error {
+  readonly status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+const readBody = async (
+    request: http.IncomingMessage,
+    limit: number,
+): Promise<string> => {
+  // `content-length` gives an early no-op answer, the running total catches
+  // chunked uploads that declare nothing.
+  const declared = Number(request.headers["content-length"] ?? 0)
+  if(declared > limit) {
+    throw new HttpError(413, `request body exceeds ${limit} bytes`)
+  }
   const chunks: Array<Buffer> = []
+  let received = 0
   for await(const chunk of request) {
-    chunks.push(chunk as Buffer)
+    const buffer = chunk as Buffer
+    received += buffer.length
+    if(received > limit) {
+      throw new HttpError(413, `request body exceeds ${limit} bytes`)
+    }
+    chunks.push(buffer)
   }
   return Buffer.concat(chunks).toString("utf-8")
 }
@@ -105,7 +146,11 @@ const matchRoute = (route: Route, pathname: string): Record<string, string> | nu
       return null
     }
     if(segment.startsWith(":")) {
-      params[segment.slice(1)] = decodeURIComponent(part)
+      try {
+        params[segment.slice(1)] = decodeURIComponent(part)
+      } catch {
+        throw new HttpError(400, "malformed percent-encoding in the request path")
+      }
       continue
     }
     if(segment !== part) {
@@ -115,7 +160,11 @@ const matchRoute = (route: Route, pathname: string): Record<string, string> | nu
   return params
 }
 
-const buildContextBase = (request: http.IncomingMessage, url: URL): Omit<Context, "params"> & { params: Record<string, string> } => ({
+const buildContextBase = (
+    request: http.IncomingMessage,
+    url: URL,
+    bodyLimit: number,
+): Omit<Context, "params"> & { params: Record<string, string> } => ({
   request,
   url,
   method: (request.method ?? "GET").toUpperCase(),
@@ -123,10 +172,21 @@ const buildContextBase = (request: http.IncomingMessage, url: URL): Omit<Context
   query: url.searchParams,
   body: {
     async text(): Promise<string> {
-      return await readBody(request)
+      return await readBody(request, bodyLimit)
     },
     async json<T>(): Promise<T> {
-      return JSON.parse(await readBody(request)) as T
+      // Only application/json: `text/plain` is CORS-safelisted, so accepting it
+      // lets a cross-origin page POST JSON without a preflight request.
+      const contentType = String(request.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()
+      if(contentType !== "application/json") {
+        throw new HttpError(415, `expected application/json but received ${contentType || "no content type"}`)
+      }
+      const text = await readBody(request, bodyLimit)
+      try {
+        return JSON.parse(text) as T
+      } catch {
+        throw new HttpError(400, "request body is not valid JSON")
+      }
     },
   },
   html(body, status = 200): Response {
@@ -224,8 +284,9 @@ const serveStaticFile = async (
   }
 }
 
-export const createApp = (): App => {
+export const createApp = (options: AppOptions = {}): App => {
   const routes: Array<Route> = []
+  const bodyLimit = options.bodyLimit ?? DEFAULT_BODY_LIMIT
 
   const addRoute = (method: string, route: string, handler: Handler): void => {
     routes.push({ method: method.toUpperCase(), segments: splitPath(route), handler })
@@ -250,7 +311,7 @@ export const createApp = (): App => {
           if(params === null) {
             continue
           }
-          const context = buildContextBase(request, url)
+          const context = buildContextBase(request, url, bodyLimit)
           context.params = params
           const result = await route.handler(context)
           if(result === null) {
@@ -264,6 +325,14 @@ export const createApp = (): App => {
       response.writeHead(404, { "content-type": "text/plain; charset=utf-8" })
       response.end("Not Found")
     } catch(error) {
+      if(error instanceof HttpError) {
+        // Expected client error: answer it, do not log it as a server fault.
+        if(!response.headersSent) {
+          response.writeHead(error.status, { "content-type": "text/plain; charset=utf-8" })
+          response.end(error.message)
+          return
+        }
+      }
       console.error("[ruri/server]", error)
       sendServerError(response)
     }
@@ -280,7 +349,10 @@ export const createApp = (): App => {
     },
     rpc(handlers) {
       for(const [name, handler] of Object.entries(handlers)) {
-        addRoute("POST", `/__rpc/${name}`, async (context) => {
+        // The client sends `encodeURIComponent(name)` (see rpc.ts); the route is
+        // split on "/" *before* decoding, so registering the encoded form keeps
+        // both sides on the same path segment.
+        addRoute("POST", `${RPC_ENDPOINT}/${encodeURIComponent(name)}`, async (context) => {
           const args = await context.body.json<unknown>()
           const argumentList = Array.isArray(args) ? args : [args]
           try {

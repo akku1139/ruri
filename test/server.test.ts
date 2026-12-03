@@ -26,6 +26,7 @@ describe("createApp", () => {
     app.get("/search", (context) => context.html(`q=${context.query.get("q") ?? ""}`))
     app.post("/echo", async (context) => context.json(await context.body.json()))
     app.rpc({
+      "echo name": () => "encoded",
       add: (a: number, b: number): number => a + b,
       fail: (): never => {
         throw new Error("boom")
@@ -77,6 +78,50 @@ describe("createApp", () => {
       body: JSON.stringify({ message: "hi" }),
     })
     assert.deepEqual(await response.json(), { message: "hi" })
+  })
+
+  test("rpc accepts only application/json", async () => {
+    // text/plain is CORS-safelisted: accepting it would let a cross-origin page
+    // POST JSON without a preflight request.
+    const response = await fetch(`${baseUrl}/__rpc/add`, {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: JSON.stringify([2, 3]),
+    })
+    assert.equal(response.status, 415)
+  })
+
+  test("malformed json is a client error, not a server error", async () => {
+    const response = await fetch(`${baseUrl}/__rpc/add`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{oops",
+    })
+    assert.equal(response.status, 400)
+  })
+
+  test("rpc path encoding matches the client helper", async () => {
+    const response = await fetch(`${baseUrl}/__rpc/${encodeURIComponent("echo name")}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "[]",
+    })
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { ok: true, value: "encoded" })
+  })
+
+  test("an oversized body is rejected", async () => {
+    const response = await fetch(`${baseUrl}/__rpc/add`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(["x".repeat(2 * 1024 * 1024)]),
+    })
+    assert.equal(response.status, 413)
+  })
+
+  test("malformed percent-encoding is a client error", async () => {
+    const response = await fetch(`${baseUrl}/hello/%E0%A4%A`)
+    assert.equal(response.status, 400)
   })
 
   test("rpc calls server functions with positional args", async () => {
@@ -158,5 +203,32 @@ describe("createApp", () => {
     const response = await fetch(`${baseUrl}/text`, { method: "HEAD" })
     assert.equal(response.status, 200)
     assert.equal(await response.text(), "")
+  })
+})
+
+describe("createApp body limit", () => {
+  test("the body limit can be configured per app", async () => {
+    const app = createApp({ bodyLimit: 8 })
+    app.post("/echo", async (context) => context.json({ body: await context.body.json<unknown>() }))
+    const server = app.listen(0)
+    const port = (server.address() as AddressInfo).port
+    try {
+      const small = await fetch(`http://127.0.0.1:${port}/echo`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "[1]",
+      })
+      assert.equal(small.status, 200)
+
+      const large = await fetch(`http://127.0.0.1:${port}/echo`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(["0123456789"]),
+      })
+      assert.equal(large.status, 413)
+    } finally {
+      server.closeAllConnections()
+      server.close()
+    }
   })
 })
