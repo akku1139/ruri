@@ -27,15 +27,31 @@ export const createResource = <T>(fetcher: () => Promise<T>): Resource<T> => {
   const error = new Signal<unknown>(undefined)
   const loading = new Signal(true)
 
+  // Concurrent refetches must not fight each other:
+  // - `loading` describes *all* requests in flight, so the last one to finish
+  //   clears it, not the first;
+  // - `data` / `error` describe the most recently *started* request, so a slow
+  //   earlier response cannot overwrite a newer one.
+  let inFlight = 0
+  let generation = 0
+
   const load = async (): Promise<void> => {
+    const request = ++generation
+    inFlight++
     loading.value = true
     error.value = undefined
     try {
-      data.value = await fetcher()
+      const value = await fetcher()
+      if(request === generation) {
+        data.value = value
+      }
     } catch (cause) {
-      error.value = cause
+      if(request === generation) {
+        error.value = cause
+      }
     } finally {
-      loading.value = false
+      inFlight--
+      loading.value = inFlight > 0
     }
   }
 
