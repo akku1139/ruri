@@ -161,6 +161,20 @@ export class EachFragment<T> extends ServerFragment {
 }
 
 /**
+ * Disposes one row during reconciliation, reporting rather than throwing.
+ *
+ * The row is already out of the DOM by now; rethrowing a user cleanup's error
+ * from here would abort the reconcile and leave the list half-updated.
+ */
+const disposeRowIsolated = (row: Row<any>): void => {
+  try {
+    row.dispose()
+  } catch(error) {
+    console.error("[ruri] a row cleanup threw during reconciliation", error)
+  }
+}
+
+/**
  * Runs every step even if one throws, then rethrows the first failure.
  *
  * Teardown is not optional: a row's user cleanup throwing must not leave the
@@ -735,8 +749,10 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
   if(suffix === 0 && middleNewLen === 0 && middleOldLen > 0 && prefix + middleOldLen === oldRows.length) {
     for(let index = prefix; index < oldRows.length; index++) {
       const row = oldRows[index]!
-      row.dispose()
+      // Remove from the DOM first, then dispose: a user cleanup that throws must
+      // not leave the row on screen, nor stop the remaining rows.
       removeRow(row)
+      disposeRowIsolated(row)
     }
     const nextRows = oldRows.slice(0, prefix)
     for(let index = 0; index < nextRows.length; index++) {
@@ -792,8 +808,10 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
               : lastNodeOf(lastOldRow).nextSibling
 
   for(const row of remaining) {
-    row.dispose()
+    // Same order as the tail path: the DOM change happens regardless of whether a
+    // cleanup throws, and one failing row cannot strand the others.
     removeRow(row)
+    disposeRowIsolated(row)
   }
 
   // Minimal-move reorder within the middle.

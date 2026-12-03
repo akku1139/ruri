@@ -630,3 +630,71 @@ test("a list whose rows all render nothing appends once one does", () => {
       .filter((node) => (node as ShimElement).tagName === "LI")
   assert.equal(rendered.length, 1)
 })
+
+test("a throwing cleanup does not stop a row from being removed", () => {
+  // Removal was `row.dispose()` then `removeRow(row)`: the dispose rethrows a user
+  // cleanup's error, so the row stayed in the DOM *and* the removal loop stopped.
+  interface Row { id: number, boom: boolean }
+  const items = new Signal<readonly Row[]>([{ id: 1, boom: false }, { id: 2, boom: true }, { id: 3, boom: true }])
+  const list = tags.ul({}, each(
+    items,
+    (row: Row) => {
+      const node = tags.li({}, String(row.id)) as unknown as HTMLElement
+      if(row.boom) {
+        registerCleanup(node, () => {
+          throw new Error(`row ${row.id} cleanup boom`)
+        })
+      }
+      return node as never
+    },
+    { key: (row: Row) => row.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    items.value = [{ id: 1, boom: false }]
+  } finally {
+    console.error = originalError
+  }
+
+  const text = (list as unknown as ShimElement).childNodes
+      .map((node) => (node as ShimElement).textContent ?? "")
+      .join("")
+  assert.equal(text, "1", "rows 2 and 3 must be gone from the DOM")
+})
+
+test("a throwing cleanup does not stop a middle row from being removed", () => {
+  interface Row { id: number, boom: boolean }
+  const items = new Signal<readonly Row[]>([{ id: 1, boom: false }, { id: 2, boom: true }, { id: 3, boom: false }])
+  const list = tags.ul({}, each(
+    items,
+    (row: Row) => {
+      const node = tags.li({}, String(row.id)) as unknown as HTMLElement
+      if(row.boom) {
+        registerCleanup(node, () => {
+          throw new Error("middle cleanup boom")
+        })
+      }
+      return node as never
+    },
+    { key: (row: Row) => row.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    items.value = [{ id: 1, boom: false }, { id: 3, boom: false }]
+  } finally {
+    console.error = originalError
+  }
+
+  const text = (list as unknown as ShimElement).childNodes
+      .map((node) => (node as ShimElement).textContent ?? "")
+      .join("")
+  assert.equal(text, "13")
+})
