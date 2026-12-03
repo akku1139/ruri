@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { installDom, ShimElement } from "./dom-shim.ts"
-import { each, render, Signal, tags, unmount, type Signal as SignalType } from "../src/index.ts"
+import { each, onCleanup, render, Signal, tags, unmount, type Signal as SignalType } from "../src/index.ts"
 import { Fragment, jsx } from "../src/jsx-runtime.ts"
+import { registerCleanup } from "../src/utils/cleanup.ts"
 
 installDom()
 
@@ -544,4 +545,55 @@ test("items changed before mount are rendered on mount", () => {
 
   items.value = ["x", "y", "z"]
   assert.deepEqual(rows(), ["x", "y", "z"], "and keep reconciling after mount")
+})
+
+test("a throwing row cleanup does not strand the other rows", () => {
+  // The teardown disposes every row from one cleanup callback: an exception from
+  // row 0 used to skip the rest, leaving their effects subscribed forever.
+  const items = new Signal<readonly string[]>(["a", "b", "c"])
+  const renders = new Map<string, number>()
+  const list = tags.ul({}, each(
+    items,
+    (item: string, index: SignalType<number>) => {
+      renders.set(item, (renders.get(item) ?? 0) + 1)
+      if(index.peek() === 0) {
+        onCleanup(() => {
+          throw new Error("row 0 cleanup boom")
+        })
+      }
+      return tags.li({}, item) as never
+    },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+  assert.deepEqual([...renders], [["a", 1], ["b", 1], ["c", 1]])
+
+  assert.throws(() => unmount(container), /row 0 cleanup boom/)
+
+  // Every row must be disposed, not just the ones before the failure.
+  items.value = ["a", "b", "c", "d"]
+  assert.deepEqual([...renders], [["a", 1], ["b", 1], ["c", 1]], "no row may still be subscribed")
+})
+
+test("teardown keeps disposing rows after one of them throws", () => {
+  // Guards the teardown contract: every row must be released even when a user
+  // cleanup fails, because the point of the teardown is that nothing stays
+  // subscribed.
+  const items = new Signal<readonly string[]>(["a", "b", "c"])
+  const released: Array<string> = []
+  const list = tags.ul({}, each(items, (item: string) => {
+    const node = tags.li({}, item) as unknown as HTMLElement
+    registerCleanup(node, () => {
+      released.push(item)
+      if(item === "a") {
+        throw new Error("row a cleanup boom")
+      }
+    })
+    return node as never
+  }))
+  const container = document.createElement("div")
+  container.append(list)
+
+  assert.throws(() => unmount(container), /row a cleanup boom/)
+  assert.deepEqual([...released].sort(), ["a", "b", "c"], "every row must be released")
 })

@@ -7,6 +7,7 @@ import { effect, Signal } from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 import { hydrate, unmount } from "../src/render.ts"
 import { each } from "../src/each.ts"
+import type { Child } from "../src/types.ts"
 import { Fragment, jsx } from "../src/jsx-runtime.ts"
 import { renderToString } from "../src/server/renderToString.ts"
 
@@ -319,4 +320,40 @@ test("hydrate adopts an each() list whose rows span several nodes", () => {
   assert.equal(container.childNodes[0], root, "the SSR root must be adopted")
   const texts = root.childNodes.map((node) => node.textContent).filter((text) => text !== "")
   assert.equal(texts.join(""), "abcd")
+})
+
+test("hydrate partitions rows the way the browser parses them", () => {
+  // The node count of a row must come from what its markup *serializes* to: a
+  // nested fragment collapses into its children, an empty one contributes
+  // nothing. Counting logical children mis-partitions the adopted DOM, so
+  // hydration fell back to a full client render.
+  interface Row { id: number, term: string, definition: string }
+  const items = new Signal<readonly Row[]>([
+    { id: 1, term: "a", definition: "b" },
+    { id: 2, term: "c", definition: "d" },
+  ])
+  const structures: Array<[string, (row: Row) => Child]> = [
+    ["a plain element", (row) => tags.li({}, row.term)],
+    ["a flat fragment", (row) => jsx(Fragment, { children: [tags.dt({}, row.term), tags.dd({}, row.definition)] }) as never],
+    ["a nested fragment", (row) => jsx(Fragment, { children: [jsx(Fragment, { children: [tags.dt({}, row.term), tags.dd({}, row.definition)] })] }) as never],
+    ["an empty fragment first", (row) => jsx(Fragment, {
+      children: [jsx(Fragment, { children: [] }), tags.dt({}, row.term), tags.dd({}, row.definition)],
+    }) as never],
+  ]
+
+  for(const [name, render] of structures) {
+    const app = (): HTMLElement => tags.div({ id: "app" },
+      each(items, (row: Row) => render(row), { key: (row: Row) => row.id }))
+    const ssrHtml = renderServerSide(app)
+
+    installDom()
+    const container = document.createElement("div")
+    const root = fillContainer(container, ssrHtml)
+    hydrate(container, app)
+
+    assert.equal(container.childNodes[0], root, `${name}: the SSR root must be adopted`)
+    // The adopted DOM must equal the markup the server rendered.
+    const text = root.childNodes.map((node) => node.textContent).join("")
+    assert.equal(text, parseHtml(ssrHtml).childNodes[0]!.textContent, `${name}: the adopted DOM matches the SSR markup`)
+  }
 })

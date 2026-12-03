@@ -32,6 +32,8 @@ interface Row<T> {
   nodes: Array<Node>
   /** First node of {@link nodes} (used by the fast paths). */
   node: Node
+  /** Server rows only: top-level nodes their markup serializes to. */
+  topLevelNodes: number
   readonly index: Signal<number>
   /**
    * True when the current row root has no event/signal bindings in its
@@ -108,7 +110,7 @@ export const each = <T>(
     for(const [index, item] of items.peek().entries()) {
       const row = createRow(controller, item, index, { serverMode: true })
       fragment.append(row.node as unknown as string)
-      fragment.rowNodeCounts.push(row.nodes.length)
+      fragment.rowNodeCounts.push(row.topLevelNodes)
     }
     return fragment as unknown as Node
   }
@@ -137,6 +139,26 @@ export class EachFragment<T> extends ServerFragment {
   constructor(controller: EachController<T>) {
     super()
     this.controller = controller
+  }
+}
+
+/**
+ * Runs every step even if one throws, then rethrows the first failure.
+ *
+ * Teardown is not optional: a row's user cleanup throwing must not leave the
+ * remaining rows subscribed (that is the leak the teardown exists to prevent).
+ */
+const runAllIsolated = (steps: Array<() => void>): void => {
+  let failure: { error: unknown } | null = null
+  for(const step of steps) {
+    try {
+      step()
+    } catch(error) {
+      failure ??= { error }
+    }
+  }
+  if(failure !== null) {
+    throw failure.error
   }
 }
 
@@ -200,12 +222,11 @@ export const subscribeReconciliation = <T>(anchor: Comment, controller: EachCont
     controller.items.unsubscribe(onChange)
     // Every row owns an effect that subscribes to whatever signals its render
     // function reads. Tearing the list down must dispose them, or the row
-    // closures, their item objects and those signals stay alive after the DOM
-    // is gone.
-    for(const row of controller.rows) {
-      row.dispose()
-    }
+    // closures, their item objects and those signals stay alive after the DOM is
+    // gone - so one row's failing cleanup must not strand the others.
+    const rows = controller.rows
     controller.rows = []
+    runAllIsolated(rows.map((row) => () => row.dispose()))
   })
 }
 
@@ -424,6 +445,7 @@ const createRow = <T>(
       // hydration partitions the adopted DOM by.
       nodes: rendered.nodes.length > 0 ? rendered.nodes : [staticNode],
       node: staticNode,
+      topLevelNodes: rendered.topLevelNodes,
       index: indexSignal,
       patchable: true,
       update: (): void => {},
@@ -481,6 +503,8 @@ const createRow = <T>(
 
   const row: Row<T> = {
     key: keyOf(controller, item),
+    // Client rows never serialize; hydration uses the SSR counts.
+    topLevelNodes: nodes.length,
     get nodes(): Array<Node> {
       return nodes
     },
@@ -575,10 +599,13 @@ const createRow = <T>(
   }
 
   row.dispose = (): void => {
-    handle.dispose()
-    for(const node of nodes) {
-      runCleanupsFor(node)
-    }
+    // Disposing the effect and the node cleanups are independent: a throwing user
+    // cleanup must not skip the other half. `nodes` is left in place - callers
+    // still remove them from the DOM after disposing.
+    runAllIsolated([
+      () => handle.dispose(),
+      ...nodes.map((node) => () => runCleanupsFor(node)),
+    ])
   }
   return row
 }
@@ -844,6 +871,38 @@ interface RowRender {
   nodes: Array<Node>
   /** Server-mode renders return serialized text instead of nodes. */
   serverText: string | null
+  /**
+   * Top-level nodes `serverText` serializes to.
+   *
+   * Not `nodes.length`: the server tree may nest fragments (they collapse),
+   * contain empty ones (they vanish) or hold a raw child (it may emit several
+   * elements). The browser parses exactly this many, and hydration partitions
+   * the adopted DOM by it.
+   */
+  topLevelNodes: number
+}
+
+/**
+ * Top-level nodes a server tree node contributes to its parent's markup.
+ *
+ * A fragment is transparent (its children are emitted in its place) and an empty
+ * one contributes nothing, which is why counting logical children is wrong.
+ */
+const countTopLevelServerNodes = (node: unknown): number => {
+  if(node === null || node === undefined || typeof node === "boolean") {
+    return 0
+  }
+  if(typeof node === "string" || typeof node === "number") {
+    return 1
+  }
+  if(node instanceof ServerFragment) {
+    let total = 0
+    for(const child of node.childNodes) {
+      total += countTopLevelServerNodes(child)
+    }
+    return total
+  }
+  return 1
 }
 
 const renderRow = <T>(
@@ -858,25 +917,26 @@ const renderRow = <T>(
   }
   if(typeof rendered === "string" || typeof rendered === "number") {
     if(serverMode) {
-      return { nodes: [], serverText: String(rendered) }
+      return { nodes: [], serverText: String(rendered), topLevelNodes: 1 }
     }
-    return { nodes: [document.createTextNode(String(rendered))], serverText: null }
+    return { nodes: [document.createTextNode(String(rendered))], serverText: null, topLevelNodes: 1 }
   }
   if((rendered as Node).nodeType === 11) {
     // A JSX fragment row: its children are moved out on insertion, so take the
     // snapshot now and treat the row as a range of siblings.
     const fragment = rendered as DocumentFragment
-    return { nodes: [...fragment.childNodes], serverText: null }
+    const children = [...fragment.childNodes]
+    return { nodes: children, serverText: null, topLevelNodes: children.length }
   }
   if(serverMode) {
     // Server rows are appended as serialized text, so pass it through as well.
-    const node = rendered as { serialize?: () => string, childNodes?: Array<unknown> }
-    // A JSX fragment row is a ServerFragment: its *children* are the real nodes,
-    // and the serialization flattens them - hydration needs that partition.
-    if(rendered instanceof ServerFragment) {
-      return { nodes: rendered.childNodes as unknown as Array<Node>, serverText: rendered.serialize() }
+    // A JSX fragment row is a ServerFragment: its children are serialized where it
+    // sits, so the top-level count is theirs, recursively.
+    return {
+      nodes: rendered instanceof ServerFragment ? rendered.childNodes as unknown as Array<Node> : [rendered as Node],
+      serverText: (rendered as { serialize?: () => string }).serialize?.() ?? "",
+      topLevelNodes: countTopLevelServerNodes(rendered),
     }
-    return { nodes: [rendered as Node], serverText: node.serialize === undefined ? "" : node.serialize() }
   }
-  return { nodes: [rendered as Node], serverText: null }
+  return { nodes: [rendered as Node], serverText: null, topLevelNodes: 1 }
 }
