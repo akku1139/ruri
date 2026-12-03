@@ -513,13 +513,35 @@ test("a patched row syncs live form properties", () => {
   const container = document.createElement("div")
   container.append(list)
 
-  const input = () => (list as unknown as ShimElement).childNodes
-      .find((node) => (node as ShimElement).tagName === "LI")
-      ?.childNodes[0] as unknown as ShimElement & { value: string, checked: boolean }
+  const input = () => ((list as unknown as ShimElement).childNodes
+      .find((node) => (node as ShimElement).tagName === "LI") as unknown as ShimElement)
+      .childNodes[0] as unknown as ShimElement & { value: string, checked: boolean }
   assert.equal(input().value, "old")
   assert.equal(input().checked, true)
 
   entries.value = [{ id: 1, value: "new", on: false }]
   assert.equal(input().value, "new", "the live value must follow the item")
   assert.equal(input().checked, false, "the live checked state must follow the item")
+})
+
+test("items changed before mount are rendered on mount", () => {
+  // each() subscribes immediately. While the anchor is detached a reconcile
+  // cannot insert rows - and on mount those rows were treated as
+  // already-rendered, so the update was lost.
+  const items = new Signal<readonly string[]>(["x"])
+  const anchor = each(items, (item: string) => tags.li({}, item) as never)
+
+  // Update while detached.
+  items.value = ["x", "y"]
+
+  const container = document.createElement("div")
+  render(container, anchor)
+
+  const rows = () => (container as unknown as ShimElement).childNodes
+      .filter((node) => (node as ShimElement).tagName === "LI")
+      .map((node) => (node as ShimElement).textContent)
+  assert.deepEqual(rows(), ["x", "y"], "the list must reflect the update it received while detached")
+
+  items.value = ["x", "y", "z"]
+  assert.deepEqual(rows(), ["x", "y", "z"], "and keep reconciling after mount")
 })

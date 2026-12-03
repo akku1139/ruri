@@ -113,6 +113,7 @@ export const each = <T>(
 
   const anchor = document.createComment(EACH_ANCHOR_DATA)
   subscribeReconciliation(anchor, controller)
+  ownController.set(anchor, controller)
   anchorMounts.set(anchor, (): void => {
     reconcile(anchor, controller)
   })
@@ -131,10 +132,30 @@ export class EachFragment<T> extends ServerFragment {
 
 const anchorMounts = new WeakMap<Comment, () => void>()
 
+/**
+ * Anchors whose items changed while they were detached. Reconciling them on
+ * mount builds the rows the update asked for.
+ */
+const pendingReconciles = new WeakSet<Comment>()
+
+/** Controller owning each live anchor (a mount may need to re-reconcile it). */
+const ownController = new WeakMap<Comment, EachController<any>>()
+
 /** Called by the element factory right after an each-anchor was attached. */
 export const mountEachAnchor = (child: unknown): void => {
-  if(child !== null && typeof child === "object" && (child as { nodeType?: number }).nodeType === 8) {
-    anchorMounts.get(child as Comment)?.()
+  if(child === null || typeof child !== "object" || (child as { nodeType?: number }).nodeType !== 8) {
+    return
+  }
+  const anchor = child as Comment
+  const mount = anchorMounts.get(anchor)
+  if(mount === undefined) {
+    return
+  }
+  anchorMounts.delete(anchor)
+  mount()
+  if(pendingReconciles.has(anchor)) {
+    pendingReconciles.delete(anchor)
+    reconcile(anchor, ownController.get(anchor)!)
   }
 }
 
@@ -571,6 +592,13 @@ const longestIncreasingSubsequence = (values: Array<number>): Set<number> => {
 
 const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
   const parent = anchor.parentNode
+  if(parent === null) {
+    // Items changed before the anchor was mounted: rows created now could not be
+    // inserted, and mounting would treat them as already-rendered. Reconcile
+    // again right after mount instead (see mountEachAnchor).
+    pendingReconciles.add(anchor)
+    return
+  }
   const nextItems = controller.items.peek()
   const oldRows = controller.rows
 
