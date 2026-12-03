@@ -447,6 +447,15 @@ const buildServerElement = (
       element.append(new ServerRaw(value))
       continue
     }
+    if(name === "value" && tagName === "textarea") {
+      // <textarea> has no value content attribute: its initial value must be the
+      // child text, or the element renders empty without JavaScript.
+      const initial = isSignalLike(value) ? value.peek() : value
+      if(initial !== null && initial !== undefined && initial !== "") {
+        element.append(new ServerText(stringifyChild(initial)))
+      }
+      continue
+    }
     if(typeof value === "function") {
       continue
     }

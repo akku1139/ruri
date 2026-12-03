@@ -143,3 +143,18 @@ test("each serializes a keyed list without client effects", async () => {
   assert.match(html, /<li>c<\/li>/)
   assert.match(html, /<\/ul>/)
 })
+
+test("textarea value is serialized as child text", () => {
+  // <textarea> has no value content attribute; its initial value is its text.
+  assert.equal(renderToString(tags.textarea({ value: "hello" })), "<textarea>hello</textarea>")
+  assert.equal(renderToString(tags.textarea({ value: 0 })), "<textarea>0</textarea>")
+})
+
+test("textarea value signal renders its initial text", () => {
+  const value = new Signal("typed")
+  assert.equal(renderToString(tags.textarea({ value })), "<textarea>typed</textarea>")
+})
+
+test("textarea value omits an empty value instead of writing \"null\"", () => {
+  assert.equal(renderToString(tags.textarea({ value: new Signal<string | null>(null) })), "<textarea></textarea>")
+})

@@ -185,14 +185,32 @@ type GeneratedEvents<T extends keyof AllElementTagNameMap> =
 type SvgRefinement<T extends keyof AllElementTagNameMap> =
   T extends keyof SVGElementTagNameMap ? SVGSharedAttributes : Record<never, never>
 
+type FrameworkSpecific<T extends keyof AllElementTagNameMap> =
+  T extends keyof FrameworkElementAttributes ? FrameworkElementAttributes[T] : Record<never, never>
+
 type SpecificAttributes<T extends keyof AllElementTagNameMap> =
   MergeLeft<
     MergeLeft<
-      MergeLeft<MergeLeft<GeneratedSpecific<T>, GeneratedSvgSpecific<T>>, GeneratedMathMLSpecific<T>>,
-      GeneratedEvents<T>
+      MergeLeft<MergeLeft<MergeLeft<GeneratedSpecific<T>, GeneratedSvgSpecific<T>>, GeneratedMathMLSpecific<T>>,
+      GeneratedEvents<T>>,
+      SvgRefinement<T>
     >,
-    SvgRefinement<T>
+    FrameworkSpecific<T>
   >
+
+/**
+ * Props the framework supports beyond the generated content attributes.
+ *
+ * `<textarea>` has no `value` content attribute - its initial value is its child
+ * text - but the prop is part of the documented API: it assigns the live
+ * property on the client and is serialized as the element's text, so the SSR
+ * markup is not empty when JS is disabled.
+ */
+type FrameworkElementAttributes = {
+  textarea: {
+    value?: string | number | SignalLike<string | number | null> | null
+  }
+}
 
 type GlobalAttributes = MergeLeft<GeneratedGlobalAttributes, FrameworkGlobalAttributes>
 

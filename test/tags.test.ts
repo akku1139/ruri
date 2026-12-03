@@ -273,3 +273,15 @@ test("reactive classList follows truthiness on update", () => {
   classes.value = { active: 0, muted: true }
   assert.equal(element.getAttribute("class"), "muted")
 })
+
+test("textarea value also assigns the live property client-side", () => {
+  const element = asShim(tags.textarea({ value: "hello" }))
+  assert.equal(element.value, "hello", "the prop stays usable as a form control")
+})
+
+test("textarea value accepts a reactive binding", () => {
+  const value = new Signal("a")
+  const element = asShim(tags.textarea({ value }))
+  value.value = "b"
+  assert.equal(element.value, "b")
+})
