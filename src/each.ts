@@ -36,20 +36,30 @@ interface Row<T> {
   dispose(): void
 }
 
-const autoKeys = new WeakMap<object, unknown>()
-let nextAutoKey = 0
+const autoKeys = new WeakMap<object, symbol>()
+
+/**
+ * Identity key for an item that has none of its own.
+ *
+ * A `Symbol` (not a string like "#auto:0"): primitive items are keyed by their
+ * own value, so a string item could collide with a generated key and hand one
+ * item's row - and its row-local state - to a different item.
+ */
+const autoKeyOf = (item: object): symbol => {
+  let key = autoKeys.get(item)
+  if(key === undefined) {
+    key = Symbol("ruri.each.item")
+    autoKeys.set(item, key)
+  }
+  return key
+}
 
 const keyOf = <T>(controller: EachController<T>, item: T): unknown => {
   if(controller.options.key) {
     return controller.options.key(item)
   }
   if(item !== null && (typeof item === "object" || typeof item === "function")) {
-    let key = autoKeys.get(item as object)
-    if(key === undefined) {
-      key = `#auto:${nextAutoKey++}`
-      autoKeys.set(item as object, key)
-    }
-    return key
+    return autoKeyOf(item as object)
   }
   return item
 }
