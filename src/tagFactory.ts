@@ -394,8 +394,16 @@ const appendServerChild = (parent: ServerElement | ServerFragment, child: Child)
     return
   }
   if(child instanceof Signal) {
+    // Only an element can own a reactive slot: a fragment has no node to bind
+    // to, and hydration needs the marker to belong to an element. A signal
+    // directly inside a fragment (or as a portal's only content) is therefore
+    // serialized as its initial text, which is all SSR could ever express.
+    if(!(parent instanceof ServerElement)) {
+      parent.append(stringifyChild(child.peek()))
+      return
+    }
     const markerIndex = parent.childNodes.length
-    ;(parent instanceof ServerElement ? parent : (parent as unknown as ServerElement)).ensureSignalChildren().set(markerIndex, child)
+    parent.ensureSignalChildren().set(markerIndex, child)
     parent.append(new ServerComment(HYDRATION_MARKER))
     // ServerText, not a string: the slot's initial text must not be merged
     // with the static text around it (see appendServerChildNodes).

@@ -4,6 +4,7 @@ import { Signal, derived } from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 import { Fragment, jsx } from "../src/jsx-runtime.ts"
 import { renderToString } from "../src/server/renderToString.ts"
+import { portal } from "../src/portal.ts"
 
 test("serializes a basic tree", () => {
   const html = renderToString(
@@ -157,4 +158,26 @@ test("textarea value signal renders its initial text", () => {
 
 test("textarea value omits an empty value instead of writing \"null\"", () => {
   assert.equal(renderToString(tags.textarea({ value: new Signal<string | null>(null) })), "<textarea></textarea>")
+})
+
+test("a signal directly inside a Fragment serializes its initial text", () => {
+  // A fragment has no element to own a reactive slot; SSR used to throw
+  // `ensureSignalChildren is not a function` for this shape.
+  const count = new Signal(1)
+  assert.equal(
+    renderToString(jsx(Fragment, { children: count }) as unknown as Node),
+    "1",
+  )
+  assert.equal(
+    renderToString(tags.div({}, jsx(Fragment, { children: ["a", count, "b"] }) as unknown as Node)),
+    "<div>a1b</div>",
+  )
+})
+
+test("portal content with a signal serializes on the server", () => {
+  const count = new Signal(2)
+  assert.equal(
+    renderToString(tags.div({}, portal("#modals", count) as unknown as Node)),
+    "<div>2</div>",
+  )
 })
