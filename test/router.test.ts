@@ -128,3 +128,90 @@ test("the router path excludes the query string", () => {
   change("#/page?tab=a")
   assert.equal(router.path.peek(), "/page")
 })
+
+// --- link clicks ------------------------------------------------------------
+
+test("a click on a route link is routed instead of reloaded", () => {
+  // The router's contract says the path is "updated by link clicks", but it only
+  // listened to popstate: clicking a link did a full page load.
+  installDom()
+  const listeners = new Map<string, Array<() => void>>()
+  ;(globalThis as Record<string, unknown>).window = {
+    addEventListener(type: string, listener: () => void) {
+      listeners.set(type, [...(listeners.get(type) ?? []), listener])
+    },
+    removeEventListener() {},
+  }
+  const location = { pathname: "/", hash: "", search: "", origin: "http://localhost" }
+  ;(globalThis as Record<string, unknown>).location = location
+  ;(globalThis as Record<string, unknown>).history = {
+    pushState(_state: unknown, _title: string, to: string) {
+      location.pathname = to
+    },
+  }
+
+  const router = createRouter({
+    "/users/:id": (context) => ({ serialize: () => `user ${context.params.id}` }) as unknown as Node,
+  })
+  const container = document.createElement("div")
+  router.mount(container as never)
+
+  const link = document.createElement("a")
+  link.setAttribute("href", "/users/7")
+  ;(link as unknown as { origin: string, href: string }).origin = "http://localhost"
+  ;(link as unknown as { href: string }).href = "http://localhost/users/7"
+  container.append(link as unknown as Node)
+
+  let prevented = false
+  const event = {
+    target: link,
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() {
+      prevented = true
+    },
+  }
+  ;(document as unknown as { dispatch: (type: string, event: unknown) => void }).dispatch("click", event)
+
+  assert.ok(prevented, "the router must prevent the full page load")
+  assert.equal(location.pathname, "/users/7")
+  router.destroy()
+})
+
+test("a click on a non-route link keeps normal navigation", () => {
+  installDom()
+  ;(globalThis as Record<string, unknown>).window = { addEventListener() {}, removeEventListener() {} }
+  const location = { pathname: "/", hash: "", search: "", origin: "http://localhost" }
+  ;(globalThis as Record<string, unknown>).location = location
+
+  const router = createRouter({ "/known": () => document.createComment("known") as unknown as Node })
+  const container = document.createElement("div")
+  router.mount(container as never)
+
+  const link = document.createElement("a")
+  link.setAttribute("href", "/elsewhere")
+  ;(link as unknown as { origin: string, href: string }).origin = "http://localhost"
+  ;(link as unknown as { href: string }).href = "http://localhost/elsewhere"
+  container.append(link as unknown as Node)
+
+  let prevented = false
+  ;(document as unknown as { dispatch: (type: string, event: unknown) => void }).dispatch("click", {
+    target: link,
+    button: 0,
+    defaultPrevented: false,
+    metaKey: false,
+    ctrlKey: false,
+    shiftKey: false,
+    altKey: false,
+    preventDefault() {
+      prevented = true
+    },
+  })
+
+  assert.equal(prevented, false, "an unknown path must not be swallowed by the router")
+  router.destroy()
+})

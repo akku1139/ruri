@@ -110,6 +110,10 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
 
   const path = new Signal(currentPath())
 
+  /** Whether any route pattern matches `pathname` (no handler is run). */
+  const hasRoute = (pathname: string): boolean =>
+    compiledRoutes.some((route) => route.pattern.test(pathname.replace(/\/$/, "") || "/"))
+
   const resolve = (pathname: string): Node => {
     for(const route of compiledRoutes) {
       const match = route.pattern.exec(pathname.replace(/\/$/, "") || "/")
@@ -162,7 +166,48 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
 
   window.addEventListener(eventName, onRouteEvent)
 
-  return {
+  /**
+   * Intercepts clicks on same-origin page links and routes them.
+   *
+   * Without this the router only reacted to popstate/hashchange, so plain
+   * `<a href="/users/7">` did a full page load - the "updated by link clicks"
+   * part of the contract simply never happened.
+   */
+  const onDocumentClick = (event: MouseEvent): void => {
+    if(event.defaultPrevented || event.button !== 0
+        || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return
+    }
+    const target = event.target
+    if(target === null || typeof (target as Element).closest !== "function") {
+      return
+    }
+    const link = (target as Element).closest("a[href]") as HTMLAnchorElement | null
+    if(link === null || link.hasAttribute("download")) {
+      return
+    }
+    const linkTarget = link.getAttribute("target") ?? ""
+    if(linkTarget !== "" && linkTarget !== "_self") {
+      return
+    }
+    if(link.origin !== location.origin) {
+      return
+    }
+    const href = link.getAttribute("href") ?? ""
+    if(href.startsWith("#")) {
+      // In-page anchor: leave it to the browser.
+      return
+    }
+    // Only route paths the router knows; anything else keeps normal navigation.
+    const pathname = new URL(link.href, location.href).pathname
+    if(!hasRoute(pathname)) {
+      return
+    }
+    event.preventDefault()
+    router.navigate(mode === "hash" ? `#${pathname}` : pathname)
+  }
+
+  const router: Router = {
     path,
     resolve,
     navigate(to) {
@@ -171,19 +216,29 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
         renderCurrent()
         return
       }
+      // Same route: nothing to rebuild and no history entry to add. The signal
+      // still publishes the (possibly query-only) change so views can react.
+      const destination = stripQuery(to)
+      if(destination === path.peek()) {
+        path.value = destination
+        return
+      }
       history.pushState({}, "", to)
-      path.value = location.pathname
       renderCurrent()
     },
     mount(target) {
       container = target
       renderCurrent()
+      document.addEventListener("click", onDocumentClick)
     },
     destroy() {
       window.removeEventListener(eventName, onRouteEvent)
+      document.removeEventListener("click", onDocumentClick)
       container = null
     },
   }
+
+  return router
 }
 
 const notFoundNode = (pathname: string): Node =>

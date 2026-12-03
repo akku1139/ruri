@@ -78,6 +78,62 @@ export class ShimComment {
 const VALUE_PROPERTY_TAGS = new Set(["input", "textarea", "select", "option", "button"])
 
 /**
+ * Matches the small selector subset tests use: `tag`, `.class`, `[attr]`,
+ * `[attr="value"]` and one descendant combinator ("a b"), which is all the
+ * framework's own markup queries need.
+ */
+const matchesSimple = (element: ShimElement, selector: string): boolean => {
+  // `tag`, `.class`, `[attr]`, `[attr="value"]`, and combinations like `a[href]`.
+  const tag = /^[a-zA-Z][\w-]*/.exec(selector)?.[0]
+  if(tag !== undefined && element.tagName.toLowerCase() !== tag.toLowerCase()) {
+    return false
+  }
+  let rest = selector.slice(tag?.length ?? 0)
+  while(rest.length > 0) {
+    const attribute = /^\[([\w-]+)(?:="([^"]*)")?\]/.exec(rest)
+    if(attribute !== null) {
+      const value = element.getAttribute(attribute[1]!)
+      if(attribute[2] === undefined ? value === null : value !== attribute[2]) {
+        return false
+      }
+      rest = rest.slice(attribute[0].length)
+      continue
+    }
+    const className = /^\.([\w-]+)/.exec(rest)
+    if(className !== null) {
+      const classes = (element.getAttribute("class") ?? "").split(/\s+/)
+      if(!classes.includes(className[1]!)) {
+        return false
+      }
+      rest = rest.slice(className[0].length)
+      continue
+    }
+    return false
+  }
+  return true
+}
+
+const matchesSelector = (element: ShimElement, selector: string): boolean => {
+  const parts = selector.trim().split(/\s+/)
+  if(parts.length === 1) {
+    return matchesSimple(element, parts[0]!)
+  }
+  // Descendant combinator: the last part must match, an ancestor the rest.
+  if(!matchesSimple(element, parts[parts.length - 1]!)) {
+    return false
+  }
+  const rest = parts.slice(0, -1).join(" ")
+  let node = element.parentNode
+  while(node !== null) {
+    if(matchesSelector(node, rest)) {
+      return true
+    }
+    node = node.parentNode
+  }
+  return false
+}
+
+/**
  * Minimal `CSSStyleDeclaration`: enough of the platform contract for the style
  * object props (kebab-case names, custom properties, removal). A plain object
  * would hide exactly the custom-property bug this models.
@@ -190,6 +246,26 @@ export class ShimElement {
 
   hasAttributes(): boolean {
     return this.attributes.size > 0
+  }
+
+  hasAttribute(name: string): boolean {
+    return this.attributes.has(name)
+  }
+
+  /** Matches a single simple selector, or nothing (see {@link matches}. */
+  matches(selector: string): boolean {
+    return matchesSelector(this, selector)
+  }
+
+  closest(selector: string): ShimElement | null {
+    let node: ShimElement | null = this
+    while(node !== null) {
+      if(node.matches(selector)) {
+        return node
+      }
+      node = node.parentNode
+    }
+    return null
   }
 
   get firstChild(): ShimNode | null {
@@ -314,9 +390,25 @@ export class ShimElement {
 
 export class ShimDocument {
   head: ShimElement
+  readonly listeners: Map<string, Array<(event: Event) => void>> = new Map()
 
   constructor() {
     this.head = new ShimElement("head")
+  }
+
+  addEventListener(type: string, listener: (event: Event) => void): void {
+    this.listeners.set(type, [...(this.listeners.get(type) ?? []), listener])
+  }
+
+  removeEventListener(type: string, listener: (event: Event) => void): void {
+    this.listeners.set(type, (this.listeners.get(type) ?? []).filter((entry) => entry !== listener))
+  }
+
+  /** Dispatches an event to the document listeners (test helper). */
+  dispatch(type: string, event: Event): void {
+    for(const listener of [...this.listeners.get(type) ?? []]) {
+      listener(event)
+    }
   }
 
   createElement(tagName: string): ShimElement {
