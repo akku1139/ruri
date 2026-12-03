@@ -161,6 +161,22 @@ export class EachFragment<T> extends ServerFragment {
 }
 
 /**
+ * Runs the detached nodes' cleanups, reporting rather than throwing.
+ *
+ * The nodes are already out of the document and the row already tracks its new
+ * ones; letting a user cleanup's error escape here would abort the reconcile.
+ */
+const disposeNodesIsolated = (nodes: Array<Node>): void => {
+  for(const node of nodes) {
+    try {
+      runCleanupsFor(node)
+    } catch(error) {
+      console.error("[ruri] a node cleanup threw while replacing a row", error)
+    }
+  }
+}
+
+/**
  * Disposes one row during reconciliation, reporting rather than throwing.
  *
  * The row is already out of the DOM by now; rethrowing a user cleanup's error
@@ -567,10 +583,11 @@ const createRow = <T>(
         node.parentNode?.removeChild(node)
       }
     }
-    for(const node of current) {
-      runCleanupsFor(node)
-    }
+    // Swap the tracked node list first: it is what the next update and the
+    // removal path read, so a throwing user cleanup must not leave it pointing at
+    // nodes that are no longer in the document.
     nodes = rendered
+    disposeNodesIsolated(current)
   }
 
   // Fine-grained: the effect re-runs when signals read during render change,
@@ -637,8 +654,8 @@ const createRow = <T>(
 
   row.dispose = (): void => {
     // Disposing the effect and the node cleanups are independent: a throwing user
-    // cleanup must not skip the other half. `nodes` is left in place - callers
-    // still remove them from the DOM after disposing.
+    // cleanup must not skip the other half. `nodes` is left in place - the caller
+    // has already removed them from the document (see disposeRowIsolated).
     runAllIsolated([
       () => handle.dispose(),
       ...nodes.map((node) => () => runCleanupsFor(node)),

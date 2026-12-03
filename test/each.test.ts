@@ -698,3 +698,40 @@ test("a throwing cleanup does not stop a middle row from being removed", () => {
       .join("")
   assert.equal(text, "13")
 })
+
+test("a throwing cleanup during a node swap keeps the row's new nodes", () => {
+  // swapNodes() ran the detached nodes' cleanups *before* assigning `nodes`, so a
+  // user cleanup that throws left the row tracking the element it had already
+  // replaced: the next update then could not find (or replaced) the right node.
+  interface Row { id: number, tag: "li" | "div" }
+  const items = new Signal<readonly Row[]>([{ id: 1, tag: "li" }])
+  const list = tags.ul({}, each(
+    items,
+    (row: Row) => {
+      // A different tag makes sameShape() false, so the row is swapped in place.
+      const node = (row.tag === "li" ? tags.li({}) : tags.div({})) as unknown as HTMLElement
+      registerCleanup(node, () => {
+        throw new Error("cleanup boom")
+      })
+      return node as never
+    },
+    { key: (row: Row) => row.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const originalError = console.error
+  console.error = () => {}
+  const tagsOf = (): string => (list as unknown as ShimElement).childNodes
+      .filter((node) => (node as ShimElement).tagName !== undefined)
+      .map((node) => (node as ShimElement).tagName)
+      .join(",")
+  try {
+    items.value = [{ id: 1, tag: "div" }]
+    items.value = [{ id: 1, tag: "li" }]
+  } finally {
+    console.error = originalError
+  }
+
+  assert.equal(tagsOf(), "LI", "the second swap must still replace the node")
+})
