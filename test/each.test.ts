@@ -366,3 +366,49 @@ test("render() initializes a root-level each() anchor", () => {
     .map((node) => (node as ShimElement).textContent ?? "")
   assert.deepEqual(after, ["", "a", "b", "c"], "the list keeps reconciling")
 })
+
+test("index is reactive even when the callback declares a default", () => {
+  // Function#length does not count parameters after a default, so arity-based
+  // detection handed these rows a frozen index of 0.
+  const items = new Signal<readonly string[]>(["a", "b"])
+  const seen: Array<number> = []
+  const list = tags.ul({}, each(items, (item: string, index: SignalType<number> = { value: 0 } as SignalType<number>) => {
+    seen.push(index.value)
+    return tags.li({}, item) as never
+  }))
+  const container = document.createElement("div")
+  container.append(list)
+
+  assert.deepEqual(seen, [0, 1], "each row must receive its own index")
+})
+
+test("index updates on reorder for a callback with a default", () => {
+  const items = new Signal<readonly string[]>(["a", "b", "c"])
+  const indices = new Map<string, SignalType<number>>()
+  const list = tags.ul({}, each(items, (item: string, index: SignalType<number> = { value: 0 } as SignalType<number>) => {
+    indices.set(item, index)
+    return tags.li({}, item) as never
+  }))
+  const container = document.createElement("div")
+  container.append(list)
+
+  items.value = ["c", "a", "b"]
+  assert.deepEqual(
+    ["a", "b", "c"].map((item) => indices.get(item)!.peek()),
+    [1, 2, 0],
+  )
+})
+
+test("a callback that never reads the index still works", () => {
+  const items = new Signal<readonly string[]>(["a", "b"])
+  const list = tags.ul({}, each(items, (item: string) => tags.li({}, item) as never))
+  const container = document.createElement("div")
+  container.append(list)
+  items.value = ["b", "a"]
+  assert.deepEqual(
+    (list as unknown as ShimElement).childNodes
+        .map((node) => (node as ShimElement).textContent ?? "")
+        .filter((text) => text !== ""),
+    ["b", "a"],
+  )
+})

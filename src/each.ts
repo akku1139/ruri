@@ -20,31 +20,7 @@ export interface EachController<T> {
   render: (item: T, index: Signal<number>) => Child
   options: EachOptions<T>
   rows: Array<Row<T>>
-  /**
-   * True when the render callback declares a second parameter (Solid-style
-   * `mapFn.length > 1`). Index machinery is omitted entirely otherwise.
-   */
-  readonly usesIndex: boolean
 }
-
-/**
- * Shared stand-in for rows whose template never reads index. reconcile still
- * receives `update(_, n)` index writes; those are no-ops.
- */
-const NOOP_INDEX = {
-  get value(): number {
-    return 0
-  },
-  set value(_next: number) {},
-  peek(): number {
-    return 0
-  },
-  subscribe(_fn: () => void): void {},
-  unsubscribe(_fn: () => void): boolean {
-    return false
-  },
-  dispose(): void {},
-} as Signal<number>
 
 interface Row<T> {
   readonly key: unknown
@@ -98,10 +74,7 @@ export const each = <T>(
   render: (item: T, index: Signal<number>) => Child,
   options: EachOptions<T> = {},
 ): Node => {
-  // Function arity mirrors Solid mapArray / Svelte EACH_INDEX_REACTIVE:
-  // templates that only take `item` never allocate index infrastructure.
-  const usesIndex = render.length > 1
-  const controller: EachController<T> = { items, render, options, rows: [], usesIndex }
+  const controller: EachController<T> = { items, render, options, rows: [] }
 
   if(typeof document === "undefined" || hydrationState.depth > 0) {
     const fragment = new EachFragment(controller)
@@ -367,42 +340,41 @@ const createRow = <T>(
   // Row item lives as a closed-over binding — not a Signal. The list controller
   // is the only writer; external code never observes per-row item signals.
   let currentItem = item
-  // Solid-style: only allocate index plumbing when render.length > 1.
-  const usesIndex = controller.usesIndex
-  let indexRef: Signal<number> = NOOP_INDEX
-  if(usesIndex) {
-    let indexValue = index
-    let indexSignal: Signal<number> | null = null
-    const ensureIndex = (): Signal<number> => {
-      if(indexSignal === null) {
-        indexSignal = new Signal(indexValue)
-      }
-      return indexSignal
+  // The lazy wrapper materializes the index Signal only when the render function
+  // actually reads it, so no arity guess is needed: `Function#length` ignores
+  // parameters with defaults (`(item, index = fallback) => …` reported 1 and
+  // received a frozen NOOP_INDEX, freezing every row at index 0).
+  let indexValue = index
+  let indexSignal: Signal<number> | null = null
+  const ensureIndex = (): Signal<number> => {
+    if(indexSignal === null) {
+      indexSignal = new Signal(indexValue)
     }
-    indexRef = {
-      get value(): number {
-        return ensureIndex().value
-      },
-      set value(next: number) {
-        indexValue = next
-        if(indexSignal !== null) {
-          indexSignal.value = next
-        }
-      },
-      peek(): number {
-        return indexSignal === null ? indexValue : indexSignal.peek()
-      },
-      subscribe(fn: () => void): void {
-        ensureIndex().subscribe(fn)
-      },
-      unsubscribe(fn: () => void): boolean {
-        return indexSignal === null ? false : indexSignal.unsubscribe(fn)
-      },
-      dispose(): void {
-        indexSignal?.dispose()
-      },
-    } as Signal<number>
+    return indexSignal
   }
+  const indexRef: Signal<number> = {
+    get value(): number {
+      return ensureIndex().value
+    },
+    set value(next: number) {
+      indexValue = next
+      if(indexSignal !== null) {
+        indexSignal.value = next
+      }
+    },
+    peek(): number {
+      return indexSignal === null ? indexValue : indexSignal.peek()
+    },
+    subscribe(fn: () => void): void {
+      ensureIndex().subscribe(fn)
+    },
+    unsubscribe(fn: () => void): boolean {
+      return indexSignal === null ? false : indexSignal.unsubscribe(fn)
+    },
+    dispose(): void {
+      indexSignal?.dispose()
+    },
+  } as Signal<number>
 
   const anchor = options.anchor!
   let node: Node | null = options.initialNode ?? null
@@ -467,7 +439,7 @@ const createRow = <T>(
     // then write the index signal so its synchronous notify runs the effect once
     // with the new item. If only the item changes, run the effect explicitly.
     const itemChanged = !Object.is(currentItem, nextItem)
-    const indexChanged = usesIndex && !Object.is(indexRef.peek(), nextIndex)
+    const indexChanged = !Object.is(indexRef.peek(), nextIndex)
     if(itemChanged) {
       currentItem = nextItem
     }
