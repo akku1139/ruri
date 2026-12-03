@@ -11,7 +11,7 @@ export const errorBoundary = <T extends Node>(
       return fallback(error)
     }
     if(typeof document !== "undefined") {
-      return document.createComment("rui:error") as unknown as T
+      return document.createComment("ruri:error") as unknown as T
     }
     throw error
   }

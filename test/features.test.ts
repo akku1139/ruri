@@ -173,3 +173,12 @@ test("the browser entry imports no Node builtins", async () => {
 
   assert.deepEqual(offenders, [], `browser-reachable code must not import Node builtins:\n${offenders.join("\n")}`)
 })
+
+test("errorBoundary marks its fallback with the framework's own prefix", () => {
+  // The placeholder comment read "rui:error", so it was invisible to anything
+  // looking for `ruri:` markers (and to grep).
+  const node = errorBoundary(() => {
+    throw new Error("boom")
+  }) as { data?: string }
+  assert.equal(node.data, "ruri:error")
+})
