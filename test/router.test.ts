@@ -275,3 +275,40 @@ test("a mount after destroy renders the current URL", async () => {
   )
   router.destroy()
 })
+
+test("the node a route already mounted is not re-inserted", () => {
+  // renderCurrent() always called replaceChildren(view). A route that hands back
+  // the element already in the container (a page adopting its pre-rendered
+  // markup) was detached and re-inserted, losing focus and scroll position.
+  installDom()
+  ;(globalThis as Record<string, unknown>).window = { addEventListener() {}, removeEventListener() {} }
+  const location = { pathname: "/a", hash: "", search: "", origin: "http://localhost" }
+  ;(globalThis as Record<string, unknown>).location = location
+  ;(globalThis as Record<string, unknown>).history = {
+    pushState(_state: unknown, _title: string, to: string) {
+      location.pathname = to
+    },
+  }
+
+  const container = document.createElement("div") as unknown as ShimElement
+  const adopted = document.createElement("div")
+  container.append(adopted as never)
+
+  // Track re-insertions: appending an attached node is what loses focus.
+  let insertions = 0
+  const original = (container as unknown as { replaceChildren: (...nodes: Array<Node>) => void }).replaceChildren
+  ;(container as unknown as { replaceChildren: (...nodes: Array<Node>) => void }).replaceChildren =
+    (...nodes: Array<Node>): void => {
+      insertions++
+      original.apply(container, nodes)
+    }
+
+  const router = createRouter({
+    "/a": () => container.childNodes[0] as unknown as Node,
+  })
+  router.mount(container as never)
+
+  assert.equal(insertions, 0, "adopting the mounted node must not replace it")
+  assert.equal(container.childNodes[0], adopted, "the adopted node is still the mounted one")
+  router.destroy()
+})

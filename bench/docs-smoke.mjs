@@ -159,13 +159,12 @@ check(
 
 // Two quick navigations must end on the *last* one clicked, whatever order the
 // chunk responses arrive in.
-const chunksBefore = fetchedPaths.filter((path) => path.startsWith("chunks/")).length
 const reactivity = [...document.querySelectorAll("[data-nav]")].find((a) => a.dataset.nav === "reactivity")
 const utilities = [...document.querySelectorAll("[data-nav]")].find((a) => a.dataset.nav === "utilities")
 // Start from a cold cache so the delayed response really is in flight when the
 // second navigation completes.
-const client = await import(new URL("../docs/dist/client.js", import.meta.url))
-client.clearChunkCache()
+const page = await import(new URL("../docs/dist/page.js", import.meta.url))
+page.clearChunkCache()
 // Make the *first* click resolve last.
 chunkDelay.set("reactivity", 200)
 chunkDelay.set("utilities", 0)
@@ -177,7 +176,6 @@ check(
   document.title === "Utilities · ruri",
 )
 chunkDelay.clear()
-void chunksBefore
 
 for(const [name, ok] of results) {
   if(!ok) {

@@ -39,11 +39,43 @@ for(const page of pages) {
 // Playgrounds import "ruri" through the import map pointing at this copy.
 await cp(new URL("../dist/", import.meta.url), new URL("./ruri/", OUT_DIR), { recursive: true })
 
-// Browser cannot load .ts; strip types into client.js for the static site.
-const clientSource = await readFile(new URL("./src/client.ts", import.meta.url), "utf8")
-await writeFile(
-    new URL("client.js", OUT_DIR),
-    stripTypeScriptTypes(clientSource, { mode: "strip" }),
-)
+// Browsers cannot load .ts; the client graph is emitted as .js. Every client
+// module lands flat in dist/ under its own name, and the relative specifiers are
+// rewritten to point at those emitted files.
+const CLIENT_MODULES: Array<[source: URL, name: string]> = [
+  [new URL("./src/client.ts", import.meta.url), "client.js"],
+  [new URL("./src/page.ts", import.meta.url), "page.js"],
+  // Shared (isomorphic) modules imported by the client graph.
+  [new URL("./pages.ts", import.meta.url), "pages.js"],
+]
+
+/** Where a client source module is emitted. */
+const emittedName = (source: URL): string | null =>
+  CLIENT_MODULES.find(([candidate]) => candidate.pathname === source.pathname)?.[1] ?? null
+
+/**
+ * Strips types and rewrites relative `.ts` specifiers for the browser.
+ *
+ * A specifier that resolves to another client module becomes that module's
+ * emitted name (`./page.js`); anything else keeps its module-relative path.
+ */
+const emitModule = async (source: URL, name: string): Promise<void> => {
+  const stripped = stripTypeScriptTypes(await readFile(source, "utf8"), { mode: "strip" })
+  const rewritten = stripped.replaceAll(
+      /(from\s+")([^"]+)\.ts(")/g,
+      (match, before: string, specifier: string, after: string) => {
+        const emitted = emittedName(new URL(`${specifier}.ts`, source))
+        if(emitted === null) {
+          return match
+        }
+        return `${before}./${emitted}${after}`
+      },
+  )
+  await writeFile(new URL(name, OUT_DIR), rewritten)
+}
+
+for(const [source, name] of CLIENT_MODULES) {
+  await emitModule(source, name)
+}
 await copyFile(new URL("./src/styles.css", import.meta.url), new URL("styles.css", OUT_DIR))
 console.log(`docs: ${pages.length} pages -> docs/dist`)

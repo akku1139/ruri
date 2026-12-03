@@ -77,11 +77,9 @@ const documentHtml = (
         div({ class: "nav-backdrop", id: "nav-backdrop", "aria-hidden": "true" }),
         div({ class: "layout" },
           sidebar(activeSlug),
-          main({ class: "main" },
-            // Router mount point: the client swaps this subtree per page.
-            div({ id: "content-slot" },
-              div({ class: "content", id: "content" }, new ServerRaw(contentHtml)),
-            ),
+          // Router mount point: the client renders one page component into it.
+          main({ class: "main", id: "content-slot" },
+            div({ class: "content", id: "content" }, new ServerRaw(contentHtml)),
             toc(headings),
           ),
         ),
