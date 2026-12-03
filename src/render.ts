@@ -1,7 +1,7 @@
 import { EachFragment, initializeRows, subscribeReconciliation } from "./each.ts"
 import { hydrationState } from "./internal/hydrationState.ts"
 import type { Signal, SignalLike } from "./types.ts"
-import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerText, type ServerChildNode } from "./server/element.ts"
+import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerRaw, ServerText, type ServerChildNode } from "./server/element.ts"
 import {
   HydrationMismatchError,
   applyAttribute,
@@ -80,6 +80,34 @@ class Transplanter {
    */
   adoptSibling(node: Node): void {
     this.realNodes.splice(this.realIndex, 0, node)
+  }
+
+  /**
+   * Consumes the real nodes produced by a raw HTML child (`innerHTML`) and
+   * checks they parse to exactly that markup.
+   *
+   * Raw children have no blueprint structure - the SSR node is opaque HTML - so
+   * they are matched by re-parsing the expected string and comparing the real
+   * nodes node by node. Nothing inside them is adopted: the markup is opaque,
+   * which is precisely why `innerHTML` is an escape hatch.
+   */
+  expectRaw(raw: ServerRaw): void {
+    const expected = parseHTMLFragment(raw.html)
+    const start = this.realIndex
+    const consumed = this.realNodes.slice(start, start + expected.length)
+    if(consumed.length !== expected.length) {
+      throw new HydrationMismatchError(
+        `expected ${expected.length} node(s) from innerHTML but found ${consumed.length}`,
+      )
+    }
+    for(let index = 0; index < expected.length; index++) {
+      if(!isomorphicNode(consumed[index]!, expected[index]!)) {
+        throw new HydrationMismatchError(
+          `innerHTML does not match the rendered DOM at node ${index + 1}`,
+        )
+      }
+    }
+    this.realIndex = start + expected.length
   }
 
   /** Consumes the next text node and asserts it holds exactly `expected`. */
@@ -174,6 +202,66 @@ const splitLeadingText = (text: Text, prefix: string): { owned: Text, remainder:
   return { owned: text, remainder }
 }
 
+/**
+ * Parses `html` into detached real nodes using the platform's own HTML parser,
+ * so the comparison runs against exactly what the browser built.
+ *
+ * Only used while hydrating, where a document exists; the SSR module never
+ * calls it. Parsing happens in a detached `<div>`, i.e. in "body" context:
+ * `innerHTML` strings that are only valid inside `<table>` / `<select>` are
+ * normalized by the parser and will therefore mismatch here (they mismatch in
+ * the browser too, just less obviously).
+ */
+const parseHTMLFragment = (html: string): Array<Node> => {
+  const host = document.createElement("div")
+  host.innerHTML = html
+  return [...host.childNodes]
+}
+
+/** Node-type/shape equality used to reconcile an opaque `innerHTML` child. */
+const isomorphicNode = (real: Node, expected: Node): boolean => {
+  if(real.nodeType !== expected.nodeType) {
+    return false
+  }
+  if(real.nodeType === 1) {
+    const realElement = real as Element
+    const expectedElement = expected as Element
+    if(realElement.localName !== expectedElement.localName
+        || realElement.namespaceURI !== expectedElement.namespaceURI) {
+      return false
+    }
+    const realAttributes = realElement.getAttributeNames().sort()
+    const expectedAttributes = expectedElement.getAttributeNames().sort()
+    if(realAttributes.length !== expectedAttributes.length) {
+      return false
+    }
+    for(let index = 0; index < realAttributes.length; index++) {
+      const name = realAttributes[index]!
+      if(name !== expectedAttributes[index] || realElement.getAttribute(name) !== expectedElement.getAttribute(name)) {
+        return false
+      }
+    }
+    const realChildren = realElement.childNodes
+    const expectedChildren = expectedElement.childNodes
+    if(realChildren.length !== expectedChildren.length) {
+      return false
+    }
+    for(let index = 0; index < realChildren.length; index++) {
+      if(!isomorphicNode(realChildren[index]!, expectedChildren[index]!)) {
+        return false
+      }
+    }
+    return true
+  }
+  if(real.nodeType === 3) {
+    return (real as Text).data === (expected as Text).data
+  }
+  if(real.nodeType === 8) {
+    return (real as Comment).data === (expected as Comment).data
+  }
+  return true
+}
+
 const bindTextSignal = (owner: Node & ParentNode, text: Text, signal: Signal<unknown>): void => {
   const update = (): void => {
     text.data = String(signal.peek())
@@ -242,6 +330,11 @@ const transplantList = (
           bindTextSignal(realParent, text as Text, signal)
         }
       }
+      continue
+    }
+
+    if(node instanceof ServerRaw) {
+      transplanter.expectRaw(node)
       continue
     }
 

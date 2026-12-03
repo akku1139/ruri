@@ -227,3 +227,31 @@ test("hydrate adopts a container with surrounding template whitespace", () => {
   assert.equal(container.childNodes[1], serverRoot, "surrounding whitespace must not block adoption")
   assert.equal(container.childNodes.length, 3, "surrounding whitespace must be preserved")
 })
+
+test("hydrate adopts an innerHTML child", () => {
+  // innerHTML is opaque markup in the blueprint: it is matched by re-parsing
+  // the expected string, not by binding into nodes the blueprint never saw.
+  const ssrHtml = renderServerSide((): HTMLElement => tags.div({ id: "raw", innerHTML: "<span class=\"x\">hi</span>tail" }))
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+  assert.equal(serverRoot.childNodes.length, 2, "SSR markup produced two children")
+
+  hydrate(container, (): HTMLElement => tags.div({ id: "raw", innerHTML: "<span class=\"x\">hi</span>tail" }))
+
+  assert.equal(container.childNodes[0], serverRoot, "the SSR div must be adopted")
+  assert.equal(serverRoot.textContent, "hitail")
+})
+
+test("hydrate rejects an innerHTML child that renders different markup", () => {
+  const ssrHtml = renderServerSide((): HTMLElement => tags.div({ id: "raw", innerHTML: "<span>server</span>" }))
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+
+  hydrate(container, (): HTMLElement => tags.div({ id: "raw", innerHTML: "<span>client</span>" }))
+  assert.notEqual(container.childNodes[0], serverRoot, "different innerHTML must not be adopted")
+  assert.equal(container.textContent, "client")
+})
