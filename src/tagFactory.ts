@@ -260,7 +260,11 @@ const appendChild = (parent: Node & ParentNode, child: Child): void => {
       text.data = stringifyChild(child.peek())
     }
     child.subscribe(update)
-    registerCleanup(parent, () => {
+    // The cleanup belongs to the text node, not to the parent: a parent may be a
+    // DocumentFragment whose children get moved elsewhere (and the fragment
+    // itself never reaches the tree unmount() walks), which used to leave the
+    // subscription - and the node - alive after unmount.
+    registerCleanup(text, () => {
       child.unsubscribe(update)
     })
     parent.append(text)

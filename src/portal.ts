@@ -2,7 +2,7 @@ import { hydrationState } from "./internal/hydrationState.ts"
 import { ServerFragment } from "./server/element.ts"
 import type { Child } from "./types.ts"
 import { appendChildren, appendServerChildren } from "./tagFactory.ts"
-import { registerCleanup } from "./utils/cleanup.ts"
+import { registerCleanup, runCleanupsFor } from "./utils/cleanup.ts"
 
 /**
  * Renders children into a different container (modals, toolbars) while
@@ -48,8 +48,13 @@ export const portal = (
     console.error("[ruri] portal target not found:", target)
   }
 
-  registerCleanup(anchor.parentNode ?? anchor, () => {
+  // The anchor lives in the regular tree, so its cleanup runs when that tree
+  // unmounts. The teleported nodes do NOT (they are in another container), so
+  // their own cleanups - signal subscriptions, event listeners - must be run
+  // here explicitly: removing them from the DOM is not enough.
+  registerCleanup(anchor, () => {
     for(const node of moved) {
+      runCleanupsFor(node)
       node.parentNode?.removeChild(node)
     }
   })
