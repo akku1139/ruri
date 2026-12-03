@@ -451,3 +451,80 @@ test("a throwing initial run surfaces to the caller and keeps deps clean", () =>
     restore()
   }
 })
+
+// --- batch ------------------------------------------------------------------
+
+test("batch runs an effect once when it reads a signal and its derived", () => {
+  const source = new Signal(1)
+  const doubled = derived(() => source.value * 2)
+  const seen: Array<[number, number]> = []
+  const dispose = effect(() => {
+    seen.push([source.value, doubled.value])
+  })
+
+  batch(() => {
+    source.value = 2
+  })
+
+  assert.deepEqual(seen, [[1, 2], [2, 4]], "one update round, not two")
+  dispose()
+})
+
+test("batch runs an effect once when two of its dependencies change", () => {
+  const left = new Signal(0)
+  const right = new Signal(0)
+  let runs = 0
+  const dispose = effect(() => {
+    void left.value
+    void right.value
+    runs++
+  })
+
+  batch(() => {
+    left.value = 1
+    right.value = 1
+  })
+
+  assert.equal(runs, 2, "initial + one coalesced update")
+  dispose()
+})
+
+test("batch flushes writes made by a subscriber in the same round", () => {
+  const source = new Signal(0)
+  const mirrored = new Signal(0)
+  effect(() => {
+    mirrored.value = source.value
+  })
+
+  const seen: Array<number> = []
+  const dispose = effect(() => {
+    seen.push(mirrored.value)
+  })
+
+  batch(() => {
+    source.value = 5
+  })
+
+  assert.deepEqual(seen, [0, 5], "the write performed during the drain is seen once")
+  dispose()
+})
+
+test("nested batch only flushes at the outermost level", () => {
+  const signal = new Signal(0)
+  let runs = 0
+  const dispose = effect(() => {
+    void signal.value
+    runs++
+  })
+
+  batch(() => {
+    signal.value = 1
+    batch(() => {
+      signal.value = 2
+    })
+    assert.equal(runs, 1, "the inner batch must not flush")
+  })
+
+  assert.equal(runs, 2, "one update after the outer batch")
+  dispose()
+})

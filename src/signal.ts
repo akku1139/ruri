@@ -4,6 +4,13 @@ let activeEffect: ReactiveEffect | null = null
 let untrackedDepth = 0
 let batchDepth = 0
 const pendingSubscribers = new Set<Subscriber>()
+/**
+ * Notification functions belonging to computed effects (`derived`). They are
+ * drained before ordinary subscribers: a computed write happens *inside* the
+ * batch drain, and letting an effect read a stale derived value first would
+ * schedule it a second time for the same source write.
+ */
+const computedSubscribers = new WeakSet<Subscriber>()
 
 /**
  * Subscriber storage for the common 0/1-subscriber case avoids allocating a
@@ -167,10 +174,13 @@ class ReactiveEffect {
   cleanups: Array<() => void> | null = null
   disposed = false
 
-  constructor(fn: Subscriber) {
+  constructor(fn: Subscriber, computed = false) {
     this.subscriber = fn
     this.notify = (): void => {
       this.run()
+    }
+    if(computed) {
+      computedSubscribers.add(this.notify)
     }
   }
 
@@ -340,6 +350,11 @@ export const untrack = <T>(fn: () => T): T => {
 /**
  * Defers subscriber notifications until `fn` returns,
  * so multiple signal writes cause a single update round.
+ *
+ * The queue is drained while `batchDepth` is still non-zero: a `derived`
+ * recomputed during the drain writes its own signal, and with the depth already
+ * back at 0 that notification would run subscribers *immediately* - an effect
+ * that reads both the derived and its source then ran twice for one write.
  */
 export const batch = <T>(fn: () => T): T => {
   batchDepth++
@@ -347,20 +362,51 @@ export const batch = <T>(fn: () => T): T => {
     return fn()
   } finally {
     batchDepth--
-    if(batchDepth === 0 && pendingSubscribers.size > 0) {
-      const pending = pendingSubscribers
-      if(pending.size === 1) {
-        const only = pending.values().next().value as Subscriber
-        pending.clear()
-        notify(only)
-      } else {
-        const subscribers = [...pending]
-        pending.clear()
-        for(const subscriber of subscribers) {
+    if(batchDepth === 0) {
+      drainPendingSubscribers()
+    }
+  }
+}
+
+/**
+ * Runs every pending subscriber once. Drained with `batchDepth` held above 0 so
+ * notifications caused *by* the drain (a derived write) join the queue instead
+ * of running eagerly; the loop picks them up in the same round.
+ */
+const drainPendingSubscribers = (): void => {
+  if(pendingSubscribers.size === 0) {
+    return
+  }
+  batchDepth++
+  // One run per subscriber per batch, however many of its deps fired.
+  const notifiedInBatch = new Set<Subscriber>()
+  try {
+    while(pendingSubscribers.size > 0) {
+      const pending = [...pendingSubscribers]
+      pendingSubscribers.clear()
+
+      // Recomputed derived values first: the write they perform must be visible
+      // to every effect drained in this round.
+      for(const subscriber of pending) {
+        if(computedSubscribers.has(subscriber)) {
           notify(subscriber)
+          notifiedInBatch.add(subscriber)
         }
       }
+
+      // An effect that reads two changed signals was queued twice. A batch is
+      // one update round, so it runs once: the second notification would observe
+      // exactly the same state.
+      for(const subscriber of pending) {
+        if(computedSubscribers.has(subscriber) || notifiedInBatch.has(subscriber)) {
+          continue
+        }
+        notifiedInBatch.add(subscriber)
+        notify(subscriber)
+      }
     }
+  } finally {
+    batchDepth--
   }
 }
 
@@ -413,7 +459,7 @@ export const derived = <T>(fn: () => T, equals?: Equals<T>): Signal<T> => {
   const signal = new Signal<T>(undefined as T, equals)
   const effectInstance = new ReactiveEffect(() => {
     signal.value = fn()
-  })
+  }, true)
   effectInstance.run()
   derivedDisposers.set(signal, (): void => {
     effectInstance.dispose()
