@@ -178,9 +178,14 @@ const sendServerError = (response: http.ServerResponse): void => {
   response.end("Internal Server Error")
 }
 
+/** Whether `target` is `root` or lives inside it. */
+const isInside = (root: string, target: string): boolean =>
+  target === root || target.startsWith(`${root}${path.sep}`)
+
 const serveStaticFile = async (
   pathname: string,
   rootDir: string,
+  realRoot: string,
   prefix: string,
   index: string,
 ): Promise<Response | null> => {
@@ -191,7 +196,9 @@ const serveStaticFile = async (
 
   const relativePath = decodeURIComponent(pathname.slice(base.length))
   let filePath = path.resolve(path.join(rootDir, relativePath))
-  if(filePath !== rootDir && !filePath.startsWith(`${rootDir}${path.sep}`)) {
+  // Lexical check first: `..` must never leave the root, whatever the
+  // filesystem resolves to later.
+  if(!isInside(rootDir, filePath)) {
     return null
   }
 
@@ -199,9 +206,18 @@ const serveStaticFile = async (
     const stat = await fs.stat(filePath)
     if(stat.isDirectory()) {
       filePath = path.resolve(path.join(filePath, index))
+      if(!isInside(rootDir, filePath)) {
+        return null
+      }
     }
-    const file = await fs.readFile(filePath)
-    const contentType = CONTENT_TYPES[path.extname(filePath).toLowerCase()] ?? "application/octet-stream"
+    // stat() and readFile() follow symlinks, so the lexical check alone lets a
+    // link inside the root point anywhere. Compare the *resolved* paths.
+    const realFile = await fs.realpath(filePath)
+    if(!isInside(realRoot, realFile)) {
+      return null
+    }
+    const file = await fs.readFile(realFile)
+    const contentType = CONTENT_TYPES[path.extname(realFile).toLowerCase()] ?? "application/octet-stream"
     return new Response(new Uint8Array(file), { headers: { "content-type": contentType } })
   } catch {
     return null
@@ -282,8 +298,15 @@ export const createApp = (): App => {
       const rootPath = typeof rootDir === "string" ? path.resolve(rootDir) : path.resolve(fileURLToPath(rootDir))
       const prefix = options.prefix ?? "/"
       const index = options.index ?? "index.html"
-      addCatchAllRoute("GET", async (context) => await serveStaticFile(context.url.pathname, rootPath, prefix, index))
-      addCatchAllRoute("HEAD", async (context) => await serveStaticFile(context.url.pathname, rootPath, prefix, index))
+      // Resolved once per mount: contained symlinks are the only thing that can
+      // move the real path, so there is no reason to stat it per request.
+      const realRoot = fs.realpath(rootPath)
+      addCatchAllRoute("GET", async (context) => await serveStaticFile(
+        context.url.pathname, rootPath, await realRoot, prefix, index,
+      ))
+      addCatchAllRoute("HEAD", async (context) => await serveStaticFile(
+        context.url.pathname, rootPath, await realRoot, prefix, index,
+      ))
       return app
     },
     listen(port, callback) {

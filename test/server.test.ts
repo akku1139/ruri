@@ -15,6 +15,7 @@ describe("createApp", () => {
   let server: http.Server
 
   const tempDir = path.join(os.tmpdir(), `ruri-test-${Date.now()}`)
+  let outsideFile = ""
 
   before(async () => {
     app.get("/text", () => "plain text")
@@ -35,6 +36,10 @@ describe("createApp", () => {
     await fs.writeFile(path.join(tempDir, "app.js"), "console.log(1)")
     await fs.writeFile(path.join(tempDir, "sub", "index.html"), "<p>sub</p>")
     await fs.writeFile(path.join(tempDir, "sub", "data.json"), '{"ok":true}')
+    // A file outside the served root, reachable through a link inside it.
+    outsideFile = path.join(os.tmpdir(), `ruri-outside-${Date.now()}.txt`)
+    await fs.writeFile(outsideFile, "TOP SECRET")
+    await fs.symlink(outsideFile, path.join(tempDir, "link.txt"))
     app.static(tempDir)
     app.static(tempDir, { prefix: "/assets" })
 
@@ -100,6 +105,14 @@ describe("createApp", () => {
       body: JSON.stringify([]),
     })
     assert.equal(response.status, 404)
+  })
+
+  test("static files cannot be read through a symlink", async () => {
+    // The lexical `..` check passes for a link that lives inside the root, but
+    // stat()/readFile() follow it: containment must be re-checked on real paths.
+    const response = await fetch(`${baseUrl}/link.txt`)
+    assert.equal(response.status, 404)
+    assert.doesNotMatch(await response.text(), /TOP SECRET/)
   })
 
   test("static files are served with content types", async () => {
