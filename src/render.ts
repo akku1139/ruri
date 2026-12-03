@@ -24,10 +24,12 @@ const isMarkerComment = (node: Node): boolean =>
   node.nodeType === 8 && (node as Comment).data === HYDRATION_MARKER
 
 /**
- * Real nodes the transplant may step over without consuming them:
- * whitespace-only text and comments that are not hydration markers.
+ * Nodes the *container* may hold that the component did not render: template
+ * whitespace and comments around the mount point. Nested nodes are never
+ * skipped - a whitespace-only text node or a non-marker comment inside an
+ * element is part of the rendered tree (`p({}, " ")` is real output).
  */
-const isSkippableReal = (node: Node): boolean =>
+const isSkippableAtMount = (node: Node): boolean =>
   isWhitespaceOnly(node) || (node.nodeType === 8 && !isMarkerComment(node))
 
 const describeReal = (node: Node | undefined): string => {
@@ -52,8 +54,14 @@ class Transplanter {
   realNodes: Array<Node>
   realIndex = 0
 
-  constructor(realParent: Node & ParentNode) {
-    this.realNodes = [...realParent.childNodes].filter((node) => !isSkippableReal(node))
+  /**
+   * `atMount` filters nodes the container may hold but the component did not
+   * render (see {@link isSkippableAtMount}). Everything inside an adopted
+   * element must be accounted for by the blueprint.
+   */
+  constructor(realParent: Node & ParentNode, atMount = false) {
+    const nodes = [...realParent.childNodes]
+    this.realNodes = atMount ? nodes.filter((node) => !isSkippableAtMount(node)) : nodes
   }
 
   atEnd(): boolean {
@@ -360,7 +368,7 @@ export const hydrate = (container: ParentNode, component: () => Node): void => {
       }
       transplantElement(root, blueprint)
     } else if(blueprint instanceof ServerFragment) {
-      transplantList(new Transplanter(container), container, blueprint)
+      transplantList(new Transplanter(container, true), container, blueprint)
     } else {
       throw new HydrationMismatchError("component did not produce a hydratable tree")
     }
@@ -378,7 +386,7 @@ export const hydrate = (container: ParentNode, component: () => Node): void => {
 
 const firstMeaningfulElement = (container: ParentNode): Element | null => {
   for(const node of container.childNodes) {
-    if(isSkippableReal(node)) {
+    if(isSkippableAtMount(node)) {
       continue
     }
     return node.nodeType === 1 ? node as Element : null

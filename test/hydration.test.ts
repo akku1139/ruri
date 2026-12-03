@@ -194,3 +194,36 @@ test("hydrate adopts a reactive slot placed next to static text", () => {
   count.value = 4
   assert.equal(container.textContent, "ab4cd")
 })
+
+test("hydrate adopts whitespace-only text rendered by the component", () => {
+  // p({}, " ") is real output: the node exists in the blueprint and must be
+  // matched, not skipped as if it were template whitespace.
+  const ssrHtml = renderServerSide((): HTMLElement => tags.p({ id: "p" }, " "))
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+  assert.equal(serverRoot.childNodes.length, 1, "the SSR paragraph holds one space text node")
+
+  hydrate(container, (): HTMLElement => tags.p({ id: "p" }, " "))
+
+  assert.equal(container.childNodes[0], serverRoot, "the SSR paragraph must be adopted")
+  assert.equal(container.textContent, " ")
+})
+
+test("hydrate adopts a container with surrounding template whitespace", () => {
+  // Whitespace the *container* holds outside the component is not part of the
+  // blueprint: the browser keeps it around a mount point.
+  uninstallDom()
+  const ssrHtml = renderToString(tags.div({}, tags.p({}, "x")))
+  installDom()
+  const container = document.createElement("div")
+  container.append(document.createTextNode("\n  "))
+  fillContainer(container, ssrHtml)
+  container.append(document.createTextNode("\n"))
+  const serverRoot = container.childNodes[1] as unknown as ShimElement
+
+  hydrate(container, (): HTMLElement => tags.div({}, tags.p({}, "x")))
+  assert.equal(container.childNodes[1], serverRoot, "surrounding whitespace must not block adoption")
+  assert.equal(container.childNodes.length, 3, "surrounding whitespace must be preserved")
+})
