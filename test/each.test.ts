@@ -498,3 +498,28 @@ test("a signal inside a row's fragment is swapped too", () => {
   first.value = "ONE"
   assert.equal(rowText(), "TWO", "the replaced binding must be unsubscribed")
 })
+
+test("a patched row syncs live form properties", () => {
+  // value / checked are DOM properties, not attributes: copying only attributes
+  // left a reused <input> showing the previous item's state.
+  const entries = new Signal<readonly { id: number, value: string, on: boolean }[]>([
+    { id: 1, value: "old", on: true },
+  ])
+  const list = tags.ul({}, each(
+    entries,
+    (entry) => tags.li({}, tags.input({ value: entry.value, type: "checkbox", checked: entry.on }) as never) as never,
+    { key: (entry) => entry.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const input = () => (list as unknown as ShimElement).childNodes
+      .find((node) => (node as ShimElement).tagName === "LI")
+      ?.childNodes[0] as unknown as ShimElement & { value: string, checked: boolean }
+  assert.equal(input().value, "old")
+  assert.equal(input().checked, true)
+
+  entries.value = [{ id: 1, value: "new", on: false }]
+  assert.equal(input().value, "new", "the live value must follow the item")
+  assert.equal(input().checked, false, "the live checked state must follow the item")
+})

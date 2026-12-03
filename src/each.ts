@@ -276,10 +276,26 @@ const patchInto = (oldNode: Node, newNode: Node): void => {
     }
   }
 
+  // `value` / `checked` are DOM properties, not attributes: copying attributes
+  // leaves a reused <input> showing the previous item's state.
+  syncLiveProperty(element, source, "value")
+  syncLiveProperty(element, source, "checked")
+
   const oldChildren = (oldNode as ParentNode).childNodes
   const newChildren = (newNode as ParentNode).childNodes
   for(let index = 0; index < oldChildren.length; index++) {
     patchInto(oldChildren[index]!, newChildren[index]!)
+  }
+}
+
+/** Copies a form-control property when both nodes have it. */
+const syncLiveProperty = (target: HTMLElement, source: HTMLElement, property: "value" | "checked"): void => {
+  if(!(property in target) || !(property in source)) {
+    return
+  }
+  const next = (source as unknown as Record<"value" | "checked", unknown>)[property]
+  if((target as unknown as Record<"value" | "checked", unknown>)[property] !== next) {
+    (target as unknown as Record<"value" | "checked", unknown>)[property] = next
   }
 }
 
