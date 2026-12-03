@@ -136,3 +136,12 @@ test("every advertised package subpath resolves to a source module", async () =>
     assert.ok(subpath.startsWith("."), `unexpected export key ${subpath}`)
   }
 })
+
+test("new server-side helpers are exported from the root entry", async () => {
+  // withStyleFrame / resetStyles / setSubscriberErrorHandler are part of the
+  // documented server story; an internal-only export would make them unreachable.
+  const root = await import("../src/index.ts")
+  for(const name of ["withStyleFrame", "resetStyles", "setSubscriberErrorHandler"]) {
+    assert.equal(typeof (root as Record<string, unknown>)[name], "function", `${name} must be exported`)
+  }
+})

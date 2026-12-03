@@ -1,9 +1,9 @@
 export { appendChildren, appendServerChildren, tagFactory } from "./tagFactory.ts"
 export type { Tag } from "./tagFactory.ts"
 export { tags } from "./tags.ts"
-export { Signal, batch, derived, effect, memo, onCleanup, untrack } from "./signal.ts"
-import { collectStyles, css, type CssOptions } from "./css.ts"
-export { collectStyles, css, type CssOptions }
+export { Signal, batch, derived, effect, memo, onCleanup, setSubscriberErrorHandler, untrack } from "./signal.ts"
+import { collectStyles, css, resetStyles, withStyleFrame, type CssOptions } from "./css.ts"
+export { collectStyles, css, resetStyles, withStyleFrame, type CssOptions }
 export { each, type EachOptions } from "./each.ts"
 export { ServerRaw } from "./server/element.ts"
 export { hydrate, render, unmount } from "./render.ts"
