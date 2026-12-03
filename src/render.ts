@@ -1,4 +1,4 @@
-import { EachFragment, initializeRows, subscribeReconciliation } from "./each.ts"
+import { EachFragment, initializeRows, mountEachAnchor, subscribeReconciliation } from "./each.ts"
 import { hydrationState } from "./internal/hydrationState.ts"
 import type { Signal, SignalLike } from "./types.ts"
 import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerRaw, ServerText, type ServerChildNode } from "./server/element.ts"
@@ -9,8 +9,17 @@ import {
 } from "./tagFactory.ts"
 import { runCleanups, registerCleanup } from "./utils/cleanup.ts"
 
+/**
+ * Appends `node` to `container`.
+ *
+ * List anchors produced by `each()` build their rows only once they are
+ * attached, so a root-level `render(container, each(...))` must initialize them
+ * here - the element factories do it for nested children
+ * ({@link import("./tagFactory.ts").appendChild}).
+ */
 export const render = (container: ParentNode, node: Node): void => {
   container.append(node)
+  mountEachAnchor(node)
 }
 
 const isSignalLikeValue = (value: unknown): value is SignalLike<unknown> =>

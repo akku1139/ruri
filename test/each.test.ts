@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { installDom, ShimElement } from "./dom-shim.ts"
-import { each, Signal, tags, unmount, type Signal as SignalType } from "../src/index.ts"
+import { each, render, Signal, tags, unmount, type Signal as SignalType } from "../src/index.ts"
 
 installDom()
 
@@ -347,4 +347,22 @@ test("a row keeps a bound handler across a patched update", () => {
   const after = (list as unknown as ShimElement).childNodes[1] as ShimElement
   after.dispatch("click")
   assert.equal(clicks, 1, "the handler must survive the update")
+})
+
+test("render() initializes a root-level each() anchor", () => {
+  const items = new Signal<readonly string[]>(["a", "b"])
+  const anchor = each(items, (item: string) => tags.li({}, item))
+  const container = document.createElement("div")
+
+  render(container, anchor)
+
+  const tags_ = (container as unknown as ShimElement).childNodes
+    .map((node) => (node as ShimElement).tagName)
+    .filter((name) => name !== undefined)
+  assert.deepEqual(tags_, ["LI", "LI"], "the rows must exist after a root-level render")
+
+  items.value = ["a", "b", "c"]
+  const after = (container as unknown as ShimElement).childNodes
+    .map((node) => (node as ShimElement).textContent ?? "")
+  assert.deepEqual(after, ["", "a", "b", "c"], "the list keeps reconciling")
 })
