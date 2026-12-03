@@ -469,6 +469,11 @@ export const hydrate = (container: ParentNode, component: () => Node): void => {
         )
       }
       transplantElement(root, blueprint)
+    } else if(blueprint instanceof EachFragment) {
+      // A root-level list has no element to attach its anchor to, so the generic
+      // fragment branch adopted the rows and stopped there - the list never
+      // reconciled again.
+      adoptEachList(new Transplanter(container, true), container, blueprint)
     } else if(blueprint instanceof ServerFragment) {
       transplantList(new Transplanter(container, true), container, blueprint)
     } else {

@@ -6,6 +6,7 @@ import { installDom, ShimElement as ElementShim, uninstallDom } from "./dom-shim
 import { effect, Signal } from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 import { hydrate, unmount } from "../src/render.ts"
+import { each } from "../src/each.ts"
 import { renderToString } from "../src/server/renderToString.ts"
 
 const fillContainer = (container: HTMLElement, html: string): ShimElement => {
@@ -269,4 +270,27 @@ test("hydrate adopts a table whose tbody the parser implies", () => {
 
   hydrate(container, (): HTMLElement => tags.table({}, tags.tr({}, tags.td({}, "a"))))
   assert.equal(container.childNodes[0], serverRoot, "the SSR table must be adopted")
+})
+
+test("hydrate reconciles a root-level list", () => {
+  // A root each() adopts its rows but has no element to hang the anchor on; the
+  // generic fragment branch left it without a reconciliation subscription, so the
+  // list never updated again.
+  const items = new Signal<readonly string[]>(["a", "b"])
+  const app = (): Node => each(items, (item: string) => tags.li({}, item) as never)
+  const ssrHtml = renderServerSide(app)
+
+  installDom()
+  const container = document.createElement("div")
+  fillContainer(container, ssrHtml)
+
+  hydrate(container, app)
+
+  const rows = () => [...container.childNodes]
+      .filter((node) => (node as unknown as ShimElement).tagName === "LI")
+      .map((node) => node.textContent)
+  assert.deepEqual(rows(), ["a", "b"])
+
+  items.value = ["a", "b", "c"]
+  assert.deepEqual(rows(), ["a", "b", "c"], "the hydrated list must keep reconciling")
 })
