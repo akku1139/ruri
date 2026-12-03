@@ -18,7 +18,25 @@ export type ServerChildNode =
     | ServerFragment
     | ServerComment
     | ServerRaw
+    | ServerText
     | string
+
+/**
+ * Adjacent static strings are merged into a single text node. The HTML parser
+ * does the same thing in the browser: `"hello", " ", "world"` becomes one Text
+ * node holding `"hello world"`, so keeping them apart here would make the SSR
+ * blueprint disagree with any DOM built from its own markup.
+ */
+const appendServerChildNodes = (target: Array<ServerChildNode>, children: Array<ServerChildNode>): void => {
+  for(const child of children) {
+    const last = target[target.length - 1]
+    if(typeof child === "string" && typeof last === "string") {
+      target[target.length - 1] = last + child
+      continue
+    }
+    target.push(child)
+  }
+}
 
 /**
  * Lightweight DOM replacement used when Ruri runs outside a browser.
@@ -57,7 +75,7 @@ export class ServerElement {
   }
 
   append(...children: Array<ServerChildNode>): void {
-    this.childNodes.push(...children)
+    appendServerChildNodes(this.childNodes, children)
   }
 
   replaceChildren(...children: Array<ServerChildNode>): void {
@@ -93,6 +111,11 @@ export class ServerElement {
         yield isRawText ? child : escapeHTML(child)
         continue
       }
+      if(child instanceof ServerText) {
+        // Same escaping rules as a plain string child of this element.
+        yield isRawText ? child.data : escapeHTML(child.data)
+        continue
+      }
       yield* child.serializeChunks()
     }
 
@@ -113,6 +136,8 @@ export class ServerElement {
       const child = children[index]!
       if(typeof child === "string") {
         out.push(isRawText ? child : escapeHTML(child))
+      } else if(child instanceof ServerText) {
+        out.push(isRawText ? child.data : escapeHTML(child.data))
       } else {
         child.serializeInto(out)
       }
@@ -124,6 +149,32 @@ export class ServerElement {
     const parts: Array<string> = []
     this.serializeInto(parts)
     return parts.join("")
+  }
+}
+
+/**
+ * A static text node that must stay its own node. Signals are recorded as a
+ * {@link ServerComment} marker followed by a ServerText holding the initial
+ * value: the browser merges *adjacent* text, so keeping the slot's text out of
+ * the plain-string merging keeps the blueprint boundary intact.
+ */
+export class ServerText {
+  data: string
+
+  constructor(data: string) {
+    this.data = data
+  }
+
+  serializeInto(out: Array<string>): void {
+    out.push(escapeHTML(this.data))
+  }
+
+  serialize(): string {
+    return escapeHTML(this.data)
+  }
+
+  *serializeChunks(): Generator<string> {
+    yield escapeHTML(this.data)
   }
 }
 
@@ -176,7 +227,7 @@ export class ServerFragment {
   }
 
   append(...children: Array<ServerChildNode>): void {
-    this.childNodes.push(...children)
+    appendServerChildNodes(this.childNodes, children)
   }
 
   serializeInto(out: Array<string>): void {
@@ -185,6 +236,8 @@ export class ServerFragment {
       const child = children[index]!
       if(typeof child === "string") {
         out.push(escapeHTML(child))
+      } else if(child instanceof ServerText) {
+        out.push(escapeHTML(child.data))
       } else {
         child.serializeInto(out)
       }
@@ -201,6 +254,10 @@ export class ServerFragment {
     for(const child of this.childNodes) {
       if(typeof child === "string") {
         yield escapeHTML(child)
+        continue
+      }
+      if(child instanceof ServerText) {
+        yield escapeHTML(child.data)
         continue
       }
       yield* child.serializeChunks()

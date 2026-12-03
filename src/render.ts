@@ -1,7 +1,7 @@
 import { EachFragment, initializeRows, subscribeReconciliation } from "./each.ts"
 import { hydrationState } from "./internal/hydrationState.ts"
 import type { Signal, SignalLike } from "./types.ts"
-import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment } from "./server/element.ts"
+import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerText, type ServerChildNode } from "./server/element.ts"
 import {
   HydrationMismatchError,
   applyAttribute,
@@ -66,6 +66,15 @@ class Transplanter {
     return node
   }
 
+  /**
+   * Registers a node created during replay (a split text remainder) in place of
+   * the already-consumed one, so the following checks see it.
+   */
+  adoptSibling(node: Node): void {
+    this.realNodes.splice(this.realIndex, 0, node)
+  }
+
+  /** Consumes the next text node and asserts it holds exactly `expected`. */
   expectText(expected: string): void {
     const node = this.next()
     if(node === undefined || node.nodeType !== 3) {
@@ -74,6 +83,15 @@ class Transplanter {
     if((node as Text).data !== expected) {
       throw new HydrationMismatchError(`expected text ${JSON.stringify(expected)} but found ${JSON.stringify((node as Text).data)}`)
     }
+  }
+
+  /** Joins a run of blueprint strings starting at `start`; returns its length. */
+  static textRunLength(childNodes: ReadonlyArray<ServerChildNode>, start: number): number {
+    let length = 0
+    while(typeof childNodes[start + length] === "string") {
+      length++
+    }
+    return length
   }
 
   expectMarker(): void {
@@ -117,6 +135,37 @@ const matchesServerElement = (element: Element, server: ServerElement): boolean 
   return expectedNamespaces.includes(element.namespaceURI)
 }
 
+/** Text carried by a reactive slot's follow-up node, or null when there is none. */
+const describeSlotText = (node: ServerChildNode | undefined): string | null => {
+  if(node instanceof ServerText) {
+    return node.data
+  }
+  return null
+}
+
+/**
+ * Splits `prefix` off the head of a real text node, leaving any remainder in a
+ * new sibling text node. Returns the prefix-owned node, or null when the text
+ * does not start with `prefix` (a real mismatch).
+ *
+ * Needed because the HTML parser merges a reactive slot's initial text with the
+ * static text that follows it: unmatched, `text.data = "4"` would drop the rest.
+ */
+const splitLeadingText = (text: Text, prefix: string): { owned: Text, remainder: Text | null } | null => {
+  const data = text.data
+  if(data === prefix) {
+    return { owned: text, remainder: null }
+  }
+  if(!data.startsWith(prefix)) {
+    return null
+  }
+  const rest = data.slice(prefix.length)
+  const remainder = (text.ownerDocument ?? document).createTextNode(rest)
+  text.parentNode?.insertBefore(remainder, text.nextSibling)
+  text.data = prefix
+  return { owned: text, remainder }
+}
+
 const bindTextSignal = (owner: Node & ParentNode, text: Text, signal: Signal<unknown>): void => {
   const update = (): void => {
     text.data = String(signal.peek())
@@ -141,7 +190,15 @@ const transplantList = (
     }
 
     if(typeof node === "string") {
-      transplanter.expectText(node)
+      // A run of adjacent strings is one merged text node in the real DOM:
+      // compare the concatenation, never the individual pieces.
+      const runLength = Transplanter.textRunLength(childNodes, index)
+      let expected = node
+      for(let offset = 1; offset < runLength; offset++) {
+        expected += childNodes[index + offset] as string
+      }
+      transplanter.expectText(expected)
+      index += runLength - 1
       continue
     }
 
@@ -153,17 +210,28 @@ const transplantList = (
       if(signal) {
         // The marker and the following initial text form one reactive slot
         // sharing a single real text node.
-        const initial = childNodes[index + 1]
+        const initial = describeSlotText(childNodes[index + 1])
         const text = transplanter.next()
         if(text === undefined || text.nodeType !== 3) {
           throw new HydrationMismatchError("reactive text slot contains no text node")
         }
-        if(typeof initial === "string" && (text as Text).data !== initial) {
-          throw new HydrationMismatchError(`expected text ${JSON.stringify(initial)} but found ${JSON.stringify((text as Text).data)}`)
-        }
-        bindTextSignal(realParent, text as Text, signal)
-        if(typeof initial === "string") {
+        if(initial !== null) {
+          // The slot's initial text may share a real text node with static text
+          // that follows it ("3" + "cd" -> "3cd"): give the signal its own node
+          // so updates cannot eat the static remainder.
+          const split = splitLeadingText(text as Text, initial)
+          if(split === null) {
+            throw new HydrationMismatchError(`expected text ${JSON.stringify(initial)} but found ${JSON.stringify((text as Text).data)}`)
+          }
+          bindTextSignal(realParent, split.owned, signal)
+          if(split.remainder !== null) {
+            // The static text that followed now lives in its own node, which the
+            // transplanter has not seen yet (its list was snapshotted).
+            transplanter.adoptSibling(split.remainder)
+          }
           index++
+        } else {
+          bindTextSignal(realParent, text as Text, signal)
         }
       }
       continue

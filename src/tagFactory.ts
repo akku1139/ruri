@@ -2,7 +2,7 @@ import { mountEachAnchor } from "./each.ts"
 import { AMBIGUOUS_ELEMENT_NAMES, MATHML_ELEMENT_NAMES, SVG_ELEMENT_NAMES } from "./generated/namespaces.ts"
 import { hydrationState } from "./internal/hydrationState.ts"
 import { Signal } from "./signal.ts"
-import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerRaw } from "./server/element.ts"
+import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerRaw, ServerText } from "./server/element.ts"
 import type { AllElementTagNameMap, Child, Children, ElementAttributes, SignalLike } from "./types.ts"
 import { registerCleanup } from "./utils/cleanup.ts"
 import { styleObjectToString } from "./utils/style.ts"
@@ -228,7 +228,15 @@ export const appendChildren = (parent: Node & ParentNode, children: Children, st
     const child = children[index]
     // Fast path: plain strings are by far the most common child kind.
     if(typeof child === "string") {
-      parent.append(child)
+      // The HTML parser merges adjacent text: append a run of strings as one
+      // text node so the client tree has the same shape as the SSR blueprint
+      // (and as the DOM the browser built from that SSR markup).
+      let run = child
+      while(index + 1 < children.length && typeof children[index + 1] === "string") {
+        index++
+        run += children[index] as string
+      }
+      parent.append(run)
       continue
     }
     appendChild(parent, child!)
@@ -331,7 +339,9 @@ const appendServerChild = (parent: ServerElement | ServerFragment, child: Child)
     const markerIndex = parent.childNodes.length
     ;(parent instanceof ServerElement ? parent : (parent as unknown as ServerElement)).ensureSignalChildren().set(markerIndex, child)
     parent.append(new ServerComment(HYDRATION_MARKER))
-    parent.append(stringifyChild(child.peek()))
+    // ServerText, not a string: the slot's initial text must not be merged
+    // with the static text around it (see appendServerChildNodes).
+    parent.append(new ServerText(stringifyChild(child.peek())))
     return
   }
   if(typeof child === "object") {

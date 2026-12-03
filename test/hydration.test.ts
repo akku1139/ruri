@@ -161,3 +161,36 @@ test("hydrate rejects a root rendered in a different namespace", () => {
   hydrate(container, (): SVGElement => tags.svg({ xmlns: SVG_NAMESPACE }, "hi"))
   assert.notEqual(container.childNodes[0], serverRoot, "an html root must not be adopted as svg")
 })
+
+test("hydrate adopts adjacent static text of the same element", () => {
+  // The browser merges "hello" + " " + "world" into one Text node, so a
+  // per-string comparison can never match.
+  const ssrHtml = renderServerSide((): HTMLElement => tags.p({ id: "p" }, "hello", " ", "world"))
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+  assert.equal(serverRoot.childNodes.length, 1, "the patch tree must hold one merged text node")
+  assert.equal(serverRoot.textContent, "hello world")
+
+  hydrate(container, (): HTMLElement => tags.p({ id: "p" }, "hello", " ", "world"))
+
+  assert.equal(container.childNodes[0], serverRoot, "the SSR paragraph must be adopted")
+  assert.equal(container.textContent, "hello world")
+})
+
+test("hydrate adopts a reactive slot placed next to static text", () => {
+  const count = new Signal(3)
+  const ssrHtml = renderServerSide((): HTMLElement => tags.p({}, "a", "b", count, "c", "d"))
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+
+  hydrate(container, (): HTMLElement => tags.p({}, "a", "b", count, "c", "d"))
+  assert.equal(container.childNodes[0], serverRoot, "the SSR paragraph must be adopted")
+  assert.equal(container.textContent, "ab3cd")
+
+  count.value = 4
+  assert.equal(container.textContent, "ab4cd")
+})
