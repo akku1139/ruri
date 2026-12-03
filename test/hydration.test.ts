@@ -24,7 +24,9 @@ const CounterApp = (count: Signal<number>): HTMLElement =>
     } }, "+1"),
   )
 
-const renderServerSide = (component: () => HTMLElement): string => {
+const SVG_NAMESPACE = "http://www.w3.org/2000/svg"
+
+const renderServerSide = (component: () => Node): string => {
   uninstallDom()
   return renderToString(component())
 }
@@ -114,4 +116,48 @@ test("effects created during hydration run after hydration finished", () => {
   })
 
   assert.ok(effectRan, "deferred effects must run once hydration finished")
+})
+
+test("hydrate rejects a root whose tag name differs from the blueprint", () => {
+  // SSR rendered <div>; the client blueprint asks for <main>. The children match,
+  // so a tag-blind root check would adopt the <div> and bind to the wrong node.
+  const ssrHtml = renderServerSide((): HTMLElement => tags.div({ id: "app" }, tags.span({}, "hello")))
+
+  installDom()
+  const container = document.createElement("div")
+  fillContainer(container, ssrHtml)
+
+  hydrate(container, (): HTMLElement => tags.main({ id: "app" }, tags.span({}, "hello")))
+
+  const root = container.childNodes[0] as unknown as ShimElement
+  assert.equal(root.tagName, "MAIN", "the mismatched root must be replaced by a client render")
+})
+
+test("hydrate adopts svg roots in the SVG namespace", () => {
+  const ssrHtml = renderServerSide((): SVGElement => tags.svg({ xmlns: SVG_NAMESPACE }, tags.circle({ r: 4 })))
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+
+  hydrate(container, (): SVGElement => tags.svg({ xmlns: SVG_NAMESPACE }, tags.circle({ r: 4 })))
+  assert.equal(container.childNodes[0], serverRoot, "the svg root must be adopted, not re-rendered")
+  assert.equal(serverRoot.namespaceURI, SVG_NAMESPACE)
+})
+
+test("hydrate rejects a root rendered in a different namespace", () => {
+  // Same tag name, different namespace: only the text child matches, so the root
+  // namespace check is the single thing that can reject this tree.
+  installDom()
+  const tree = parseHtml(`<svg>hi</svg>`)
+  const container = document.createElement("div")
+  for(const child of tree.childNodes) container.append(child as unknown as Node)
+  const serverRoot = firstElementChild(tree)
+  assert.equal(serverRoot.namespaceURI, SVG_NAMESPACE, "parse-html marks svg")
+
+  // Pretend the server serialized the same markup as an HTML (non-namespaced) node.
+  serverRoot.namespaceURI = null
+
+  hydrate(container, (): SVGElement => tags.svg({ xmlns: SVG_NAMESPACE }, "hi"))
+  assert.notEqual(container.childNodes[0], serverRoot, "an html root must not be adopted as svg")
 })

@@ -88,18 +88,33 @@ class Transplanter {
     if(node === undefined || node.nodeType !== 1) {
       throw new HydrationMismatchError(`expected <${server.tagName}> but found ${describeReal(node)}`)
     }
-    const element = node as HTMLElement
-    const actualName = (element.localName ?? element.tagName).toLowerCase()
-    if(actualName !== server.tagName.toLowerCase()) {
-      throw new HydrationMismatchError(`expected <${server.tagName}> but found <${actualName}>`)
-    }
-    const HTML_NAMESPACES = [null, "", "http://www.w3.org/1999/xhtml"]
-    const expectedNamespace = HTML_NAMESPACES.includes(server.namespaceURI) ? HTML_NAMESPACES : [server.namespaceURI]
-    if(!expectedNamespace.includes(element.namespaceURI)) {
-      throw new HydrationMismatchError(`<${server.tagName}> rendered in namespace ${String(element.namespaceURI)} but ${String(server.namespaceURI)} was expected`)
+    const element = node as Element
+    if(!matchesServerElement(element, server)) {
+      const expected = String(server.namespaceURI).replace("http://www.w3.org/", "")
+      const actual = String(element.namespaceURI).replace("http://www.w3.org/", "")
+      throw new HydrationMismatchError(
+        `expected <${server.tagName}> in namespace ${expected || "html"} but found ${describeReal(node)} in ${actual || "html"}`,
+      )
     }
     return element
   }
+}
+
+const HTML_NAMESPACES: Array<string | null> = [null, "", "http://www.w3.org/1999/xhtml"]
+
+/**
+ * Tag name and namespace comparison shared by the root check in `hydrate()` and
+ * every child check in the transplanter.
+ */
+const matchesServerElement = (element: Element, server: ServerElement): boolean => {
+  const actualName = (element.localName ?? element.tagName).toLowerCase()
+  if(actualName !== server.tagName.toLowerCase()) {
+    return false
+  }
+  const expectedNamespaces = HTML_NAMESPACES.includes(server.namespaceURI)
+      ? HTML_NAMESPACES
+      : [server.namespaceURI]
+  return expectedNamespaces.includes(element.namespaceURI)
 }
 
 const bindTextSignal = (owner: Node & ParentNode, text: Text, signal: Signal<unknown>): void => {
@@ -266,6 +281,14 @@ export const hydrate = (container: ParentNode, component: () => Node): void => {
       const root = firstMeaningfulElement(container)
       if(root === null) {
         throw new HydrationMismatchError("no server-rendered root element found")
+      }
+      // The root goes through the same tag / namespace check as every child:
+      // adopting a <div> as if it were the blueprint's <main> would bind
+      // handlers and signals to the wrong element.
+      if(!matchesServerElement(root, blueprint)) {
+        throw new HydrationMismatchError(
+          `expected <${blueprint.tagName}> but found ${describeReal(root)}`,
+        )
       }
       transplantElement(root, blueprint)
     } else if(blueprint instanceof ServerFragment) {
