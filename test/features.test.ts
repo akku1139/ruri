@@ -118,3 +118,21 @@ test("provide/consume scopes values during subtree creation", () => {
   assert.equal(darkPanel.theme, "dark")
   assert.equal(defaultPanel.theme, "light")
 })
+
+test("every advertised package subpath resolves to a source module", async () => {
+  // `import { createRouter } from "ruri/router"` only works if package.json
+  // exports the subpath; the documented import must be real.
+  const { readFile } = await import("node:fs/promises")
+  const pkg = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as {
+    exports: Record<string, { import: string }>
+  }
+  assert.ok(pkg.exports["./router"] !== undefined, "ruri/router must be exported")
+  assert.equal(pkg.exports["./router"].import, "./dist/router.js")
+
+  for(const [subpath, entry] of Object.entries(pkg.exports)) {
+    // dist/<file>.js must come from src/<file>.ts.
+    const source = entry.import.replace(/^\.\/dist\//, "./src/").replace(/\.js$/, ".ts")
+    await readFile(new URL(source, new URL("..", import.meta.url)), "utf8")
+    assert.ok(subpath.startsWith("."), `unexpected export key ${subpath}`)
+  }
+})
