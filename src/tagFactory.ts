@@ -5,7 +5,7 @@ import { Signal } from "./signal.ts"
 import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerRaw, ServerText } from "./server/element.ts"
 import type { AllElementTagNameMap, Child, Children, ElementAttributes, SignalLike } from "./types.ts"
 import { registerCleanup } from "./utils/cleanup.ts"
-import { styleObjectToString } from "./utils/style.ts"
+import { applyStyleObject, styleObjectToString } from "./utils/style.ts"
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml"
 const SVG_NAMESPACE = "http://www.w3.org/2000/svg"
@@ -185,7 +185,7 @@ export const applyAttribute = (element: AnyElement, name: string, value: unknown
     return
   }
   if(name === "style" && typeof value === "object") {
-    Object.assign(element.style, value)
+    applyStyleObject(element, value as Record<string, unknown>)
     return
   }
   element.setAttribute(name, stringifyChild(value))

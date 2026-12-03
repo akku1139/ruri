@@ -58,7 +58,8 @@ test("value and checked set the element property", () => {
 
 test("style objects are assigned to the style declaration", () => {
   const element = asShim(tags.div({ style: { color: "red", backgroundColor: "blue" } }))
-  assert.deepEqual(element.style, { color: "red", backgroundColor: "blue" })
+  assert.equal(element.style.getPropertyValue("color"), "red")
+  assert.equal(element.style.getPropertyValue("background-color"), "blue", "camelCase becomes kebab-case")
 })
 
 test("on* function props become event listeners", () => {
@@ -222,4 +223,39 @@ test("aria boolean bindings update through the string form", () => {
 
   expanded.value = true
   assert.equal(button.getAttribute("aria-expanded"), "true")
+})
+
+test("reactive style objects replace instead of merging", () => {
+  const style = new Signal<Record<string, string>>({ color: "red" })
+  const element = asShim(tags.div({ style }))
+  assert.equal(element.style.getPropertyValue("color"), "red")
+
+  style.value = { backgroundColor: "blue" }
+  assert.equal(element.style.getPropertyValue("color"), "", "a dropped property must be cleared")
+  assert.equal(element.style.getPropertyValue("background-color"), "blue")
+})
+
+test("css custom properties are applied through the style declaration", () => {
+  // Object.assign(element.style, { "--accent": "red" }) silently does nothing
+  // in a browser: custom properties need setProperty.
+  const element = asShim(tags.div({ style: { "--accent": "red", color: "var(--accent)" } }))
+  assert.equal(element.style.getPropertyValue("--accent"), "red")
+  assert.equal(element.style.getPropertyValue("color"), "var(--accent)")
+})
+
+test("reactive custom properties are applied", () => {
+  const style = new Signal<Record<string, string>>({ "--accent": "red" })
+  const element = asShim(tags.div({ style }))
+  style.value = { "--accent": "green" }
+  assert.equal(element.style.getPropertyValue("--accent"), "green")
+})
+
+test("style object and string forms agree on serialization", () => {
+  // The SSR path serializes the object itself; both must produce the same CSS.
+  const style = { color: "red", backgroundColor: "blue", "--accent": "teal" }
+  const client = asShim(tags.div({ style: { ...style } }))
+  const cssText = client.style.cssText
+  for(const declaration of ["color: red", "background-color: blue", "--accent: teal"]) {
+    assert.ok(cssText.includes(declaration), `client CSS is missing ${declaration}: ${cssText}`)
+  }
 })

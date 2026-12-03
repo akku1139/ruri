@@ -77,6 +77,63 @@ export class ShimComment {
 
 const VALUE_PROPERTY_TAGS = new Set(["input", "textarea", "select", "option", "button"])
 
+/**
+ * Minimal `CSSStyleDeclaration`: enough of the platform contract for the style
+ * object props (kebab-case names, custom properties, removal). A plain object
+ * would hide exactly the custom-property bug this models.
+ */
+export class ShimStyleDeclaration {
+  #properties = new Map<string, string>()
+
+  get length(): number {
+    return this.#properties.size
+  }
+
+  item(index: number): string {
+    return [...this.#properties.keys()][index] ?? ""
+  }
+
+  getPropertyValue(property: string): string {
+    return this.#properties.get(property) ?? ""
+  }
+
+  setProperty(property: string, value: string): void {
+    if(value === "") {
+      this.#properties.delete(property)
+      return
+    }
+    this.#properties.set(property, value)
+  }
+
+  removeProperty(property: string): string {
+    const previous = this.#properties.get(property) ?? ""
+    this.#properties.delete(property)
+    return previous
+  }
+
+  get cssText(): string {
+    return [...this.#properties]
+        .map(([property, value]) => `${property}: ${value};`)
+        .join(" ")
+  }
+
+  set cssText(text: string) {
+    this.#properties.clear()
+    for(const declaration of text.split(";")) {
+      const separator = declaration.indexOf(":")
+      if(separator < 0) {
+        continue
+      }
+      const property = declaration.slice(0, separator).trim()
+      const value = declaration.slice(separator + 1).trim()
+      if(property !== "") {
+        this.#properties.set(property, value)
+      }
+    }
+  }
+
+}
+
 export class ShimElement {
   [key: string]: unknown
   readonly nodeType = 1
@@ -85,7 +142,7 @@ export class ShimElement {
   attributes: Map<string, string>
   childNodes: Array<ShimNode>
   listeners: Map<string, Array<(event: Event) => void>>
-  style: Record<string, string>
+  style: ShimStyleDeclaration
   parentNode: ShimElement | null
 
   constructor(tagName: string, namespaceURI: string | null = null) {
@@ -94,7 +151,7 @@ export class ShimElement {
     this.attributes = new Map()
     this.childNodes = []
     this.listeners = new Map()
-    this.style = {}
+    this.style = new ShimStyleDeclaration()
     this.parentNode = null
     if(VALUE_PROPERTY_TAGS.has(tagName)) {
       this.value = ""
