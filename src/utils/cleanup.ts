@@ -25,7 +25,15 @@ const collectDescendants = (root: ParentNode): Array<object> => {
   return found
 }
 
+/**
+ * Runs every cleanup registered under `targets`.
+ *
+ * One failing cleanup must not strand the rest: the remaining cleanups still
+ * run (they release subscriptions), and the first error is thrown afterwards so
+ * it is not silently lost.
+ */
 const runAll = (targets: Array<object>): void => {
+  let failure: { error: unknown } | null = null
   for(const target of targets) {
     const targetCleanups = cleanups.get(target)
     if(!targetCleanups) {
@@ -33,8 +41,15 @@ const runAll = (targets: Array<object>): void => {
     }
     cleanups.delete(target)
     for(const cleanup of [...targetCleanups]) {
-      cleanup()
+      try {
+        cleanup()
+      } catch(error) {
+        failure ??= { error }
+      }
     }
+  }
+  if(failure !== null) {
+    throw failure.error
   }
 }
 

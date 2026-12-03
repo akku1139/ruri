@@ -492,7 +492,21 @@ const fallbackRender = (container: ParentNode, component: () => Node): void => {
   render(container, component())
 }
 
+/**
+ * Tears a subtree down: runs every registered cleanup, then removes the nodes.
+ *
+ * Removal happens even when a cleanup throws - leaving the DOM attached after a
+ * failed teardown is worse than the error, and the caller still sees the error.
+ */
 export const unmount = (container: ParentNode): void => {
-  runCleanups(container)
+  let failure: { error: unknown } | null = null
+  try {
+    runCleanups(container)
+  } catch(error) {
+    failure = { error }
+  }
   container.replaceChildren()
+  if(failure !== null) {
+    throw failure.error
+  }
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { Signal, batch, createEffect, derived, effect, memo, onCleanup, setSubscriberErrorHandler, untrack } from "../src/signal.ts"
+import { tags } from "../src/tags.ts"
 
 test("Signal notifies subscribers on value change", () => {
   const signal = new Signal(1)
@@ -527,4 +528,49 @@ test("nested batch only flushes at the outermost level", () => {
 
   assert.equal(runs, 2, "one update after the outer batch")
   dispose()
+})
+
+// --- teardown ---------------------------------------------------------------
+
+test("unmount removes the DOM even when a cleanup throws", async () => {
+  const { registerCleanup } = await import("../src/utils/cleanup.ts")
+  const { unmount } = await import("../src/render.ts")
+  const { installDom } = await import("./dom-shim.ts")
+  installDom()
+  const container = document.createElement("div")
+  container.append(tags.p({}, "stale") as unknown as Node)
+  const row = container.childNodes[0]!
+
+  registerCleanup(row, () => {
+    throw new Error("cleanup boom")
+  })
+  let secondRan = false
+  registerCleanup(row, () => {
+    secondRan = true
+  })
+
+  assert.throws(() => unmount(container), /cleanup boom/)
+  assert.equal(container.childNodes.length, 0, "a failed cleanup must not leave the DOM behind")
+  assert.ok(secondRan, "the remaining cleanups still ran")
+})
+
+test("unmount releases every subscription despite a failing sibling cleanup", async () => {
+  const { registerCleanup } = await import("../src/utils/cleanup.ts")
+  const { unmount, render } = await import("../src/render.ts")
+  const { installDom } = await import("./dom-shim.ts")
+  installDom()
+  const container = document.createElement("div")
+  const count = new Signal(0)
+  const wrapper = tags.div({}, count) as unknown as Node
+  render(container, wrapper)
+
+  registerCleanup(wrapper, () => {
+    throw new Error("early cleanup boom")
+  })
+
+  assert.throws(() => unmount(container), /early cleanup boom/)
+  const text = (wrapper as unknown as { childNodes: Array<{ data: string }> }).childNodes[0]!
+  const before = text.data
+  count.value = 1
+  assert.equal(text.data, before, "the signal must have been unsubscribed")
 })
