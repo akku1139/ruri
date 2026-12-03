@@ -298,12 +298,16 @@ const tryPatchRow = (
     if(currentPatchable === false || (currentPatchable === undefined && hasBoundSubtree(currentNode))) {
       return false
     }
+    // The patchability of the *rendered* tree decides whether reusing the old
+    // node is safe, so it is checked before any in-place fast path: patching a
+    // plain-text row into one that just gained an event handler or a signal
+    // binding silently drops the new binding.
+    if(renderedPatchable === false || (renderedPatchable === undefined && hasBoundSubtree(rendered))) {
+      return false
+    }
     // Cheap path for <li>text</li>-style rows (relabel benchmark).
     if(tryPatchPlainText(currentNode, rendered)) {
       return true
-    }
-    if(renderedPatchable === false || (renderedPatchable === undefined && hasBoundSubtree(rendered))) {
-      return false
     }
     if(!sameShape(currentNode, rendered)) {
       return false

@@ -301,3 +301,50 @@ test("removed rows dispose their effects", () => {
   assert.equal(byItem.get("a"), 2)
   assert.equal(byItem.get("b"), 1, "a removed row must not re-render")
 })
+
+test("a row that gains a handler is replaced, not patched over", () => {
+  // The plain-text fast path used to run before the rendered tree was checked
+  // for bindings, so reusing the old node silently dropped the new handler.
+  interface Row { id: number, text: string, onClick?: () => void }
+  const items = new Signal<readonly Row[]>([{ id: 1, text: "go" }])
+  let clicks = 0
+  const list = tags.ul({}, each(
+    items,
+    (row: Row) => tags.button({ onclick: row.onClick }, row.text),
+    { key: (row: Row) => row.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const before = (list as unknown as ShimElement).childNodes[1] as ShimElement
+  assert.equal(before.listeners.get("click")?.length ?? 0, 0)
+
+  items.value = [{ id: 1, text: "go", onClick: () => {
+    clicks++
+  } }]
+
+  const after = (list as unknown as ShimElement).childNodes[1] as ShimElement
+  after.dispatch("click")
+  assert.equal(clicks, 1, "the newly added handler must be bound")
+})
+
+test("a row keeps a bound handler across a patched update", () => {
+  let clicks = 0
+  const items = new Signal<readonly { id: number, text: string }[]>([{ id: 1, text: "go" }])
+  const list = tags.ul({}, each(
+    items,
+    () => tags.button({ onclick: () => {
+      clicks++
+    } }, "go"),
+    { key: (row) => row.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  // Same key, same shape: the row may be patched in place, but the bound
+  // element must keep working.
+  items.value = [{ id: 1, text: "changed" }]
+  const after = (list as unknown as ShimElement).childNodes[1] as ShimElement
+  after.dispatch("click")
+  assert.equal(clicks, 1, "the handler must survive the update")
+})
