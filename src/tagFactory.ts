@@ -66,7 +66,13 @@ const stringifyChild = (value: unknown): string => {
   }
 }
 
-/** Converts a class value to string for the class attribute. */
+/**
+ * Converts a class value to string for the class attribute.
+ *
+ * The object form is a conditional list: `{ active: isActive }` includes a key
+ * when its value is truthy (see the {@link ClassList} contract in types.ts), so
+ * `0`, `NaN` and `""` all mean "off".
+ */
 const classValueToString = (value: unknown): string => {
   if(value === null || value === undefined || value === false || value === "") {
     return ""
@@ -79,7 +85,7 @@ const classValueToString = (value: unknown): string => {
   }
   if(value !== null && typeof value === "object") {
     return Object.entries(value as Record<string, unknown>)
-        .filter(([, enabled]) => enabled !== false && enabled !== null && enabled !== undefined && enabled !== "")
+        .filter(([, enabled]) => Boolean(enabled))
         .map(([name]) => name)
         .join(" ")
   }

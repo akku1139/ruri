@@ -259,3 +259,17 @@ test("style object and string forms agree on serialization", () => {
     assert.ok(cssText.includes(declaration), `client CSS is missing ${declaration}: ${cssText}`)
   }
 })
+
+test("classList includes a key only when its value is truthy", () => {
+  const element = asShim(tags.div({ class: { active: 0, hidden: NaN, enabled: true, empty: "", name: "x" } }))
+  assert.equal(element.getAttribute("class"), "enabled name", "the documented contract is truthiness")
+})
+
+test("reactive classList follows truthiness on update", () => {
+  const classes = new Signal<Record<string, unknown>>({ active: 1 })
+  const element = asShim(tags.div({ class: classes }))
+  assert.equal(element.getAttribute("class"), "active")
+
+  classes.value = { active: 0, muted: true }
+  assert.equal(element.getAttribute("class"), "muted")
+})
