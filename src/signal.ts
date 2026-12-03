@@ -114,12 +114,48 @@ export class Signal<T = unknown> {
 
 const derivedDisposers = new WeakMap<Signal<any>, () => void>()
 
+/**
+ * Runs one subscriber. Errors are reported, never swallowed silently - a
+ * throwing effect used to leave stale dependencies and no visible trace.
+ * Other subscribers still run: notification continues after a failure.
+ */
 const notify = (subscriber: Subscriber): void => {
   try {
     subscriber()
-  } catch {
-    // Errors thrown by subscribers must not break other subscribers.
+  } catch(error) {
+    reportSubscriberError(error)
   }
+}
+
+let reportingError = false
+
+const reportSubscriberError = (error: unknown): void => {
+  // A report handler that itself throws must not recurse forever.
+  if(reportingError) {
+    return
+  }
+  reportingError = true
+  try {
+    if(subscriberErrorHandler !== null) {
+      subscriberErrorHandler(error)
+      return
+    }
+    console.error("[ruri] reactive subscriber threw", error)
+  } finally {
+    reportingError = false
+  }
+}
+
+let subscriberErrorHandler: ((error: unknown) => void) | null = null
+
+/**
+ * Installs a handler for errors thrown by effects during notification, e.g. to
+ * route them into an error boundary or a test collector. Defaults to
+ * `console.error`: a silently swallowed failure leaves stale dependencies behind
+ * and gives no clue why an update stopped happening.
+ */
+export const setSubscriberErrorHandler = (handler: ((error: unknown) => void) | null): void => {
+  subscriberErrorHandler = handler
 }
 
 class ReactiveEffect {
@@ -159,21 +195,48 @@ class ReactiveEffect {
     if(this.disposed) {
       return
     }
-    if(this.cleanups !== null && this.cleanups.length > 0) {
-      for(const cleanup of this.cleanups.splice(0)) {
-        cleanup()
-      }
-    }
+    // Cleanups run in their own tracking context: reading a signal inside one
+    // must not register a dependency on whichever effect happens to be running.
+    const failure = this.runCleanups()
     const previousDeps = this.deps
     this.deps = null
+    let thrown: unknown
+    let didThrow = false
     const previous = activeEffect
     activeEffect = this
     try {
       this.subscriber()
+    } catch(error) {
+      didThrow = true
+      thrown = error
     } finally {
       activeEffect = previous
     }
-    // Drop only deps that were not re-tracked this run.
+    // Dependency bookkeeping happens even when the subscriber threw: otherwise
+    // the old subscriptions leak and `dispose()` can no longer reach them.
+    this.releaseStaleDeps(previousDeps)
+    if(didThrow) {
+      throw thrown
+    }
+    if(failure !== NO_FAILURE) {
+      throw failure
+    }
+  }
+
+  /** Runs registered cleanups; returns the first error instead of aborting. */
+  private runCleanups(): unknown {
+    if(this.cleanups === null || this.cleanups.length === 0) {
+      return NO_FAILURE
+    }
+    let failure: unknown = NO_FAILURE
+    for(const cleanup of this.cleanups.splice(0)) {
+      failure = runWithContext(null, cleanup, failure)
+    }
+    return failure
+  }
+
+  /** Unsubscribes from every dependency that the latest run did not re-track. */
+  private releaseStaleDeps(previousDeps: DepSlot): void {
     if(previousDeps === null) {
       return
     }
@@ -186,7 +249,6 @@ class ReactiveEffect {
       }
       return
     }
-    // Single previous dep (a Signal).
     if(!depStillTracked(this.deps, previousDeps)) {
       previousDeps.unsubscribe(this.notify)
     }
@@ -196,25 +258,51 @@ class ReactiveEffect {
     if(this.disposed) {
       return
     }
+    // Mark first so re-entrant calls cannot run the cleanups twice, then make
+    // sure the subscriptions are released even if a cleanup throws.
     this.disposed = true
-    if(this.cleanups !== null) {
-      for(const cleanup of this.cleanups.splice(0)) {
-        cleanup()
-      }
-    }
+    const failure = this.runCleanups()
     const slot = this.deps
-    if(slot === null) {
-      return
-    }
-    if(slot instanceof Set) {
-      for(const dep of slot) {
-        dep.unsubscribe(this.notify)
-      }
-    } else {
-      slot.unsubscribe(this.notify)
-    }
     this.deps = null
+    if(slot !== null) {
+      if(slot instanceof Set) {
+        for(const dep of slot) {
+          dep.unsubscribe(this.notify)
+        }
+      } else {
+        slot.unsubscribe(this.notify)
+      }
+    }
+    if(failure !== NO_FAILURE) {
+      throw failure
+    }
   }
+}
+
+/** Sentinel: "nothing was thrown" (a thrown value may legitimately be undefined). */
+const NO_FAILURE: unknown = Symbol("ruri.no-failure")
+
+/**
+ * Runs `fn` with `context` as the tracking effect and records the first error
+ * so later teardown steps still execute.
+ */
+const runWithContext = (
+    context: ReactiveEffect | null,
+    fn: () => void,
+    previousFailure: unknown,
+): unknown => {
+  const previous = activeEffect
+  activeEffect = context
+  try {
+    fn()
+  } catch(error) {
+    if(previousFailure === NO_FAILURE) {
+      return error
+    }
+  } finally {
+    activeEffect = previous
+  }
+  return previousFailure
 }
 
 /** Whether `dep` is present in the current DepSlot. */

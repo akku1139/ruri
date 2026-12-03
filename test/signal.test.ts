@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Signal, batch, derived, effect, memo, onCleanup, untrack } from "../src/signal.ts"
+import { Signal, batch, createEffect, derived, effect, memo, onCleanup, setSubscriberErrorHandler, untrack } from "../src/signal.ts"
 
 test("Signal notifies subscribers on value change", () => {
   const signal = new Signal(1)
@@ -325,4 +325,129 @@ test("batch with a single pending subscriber flushes correctly", () => {
     signal.value = 20
   })
   assert.deepEqual(seen, [20])
+})
+
+// --- exception safety -------------------------------------------------------
+
+const captureSubscriberErrors = (): { errors: Array<unknown>, restore: () => void } => {
+  const errors: Array<unknown> = []
+  setSubscriberErrorHandler((error) => errors.push(error))
+  return { errors, restore: () => setSubscriberErrorHandler(null) }
+}
+
+test("a throwing re-run still swaps its dependencies", () => {
+  const { errors, restore } = captureSubscriberErrors()
+  try {
+    const source = new Signal(0)
+    const other = new Signal(0)
+    let throwNow = false
+    let runs = 0
+    const handle = createEffect(() => {
+      runs++
+      if(throwNow) {
+        void other.value
+        throw new Error("boom")
+      }
+      void source.value
+    })
+
+    throwNow = true
+    source.value = 1 // the re-run throws after reading `other` instead
+    assert.equal(runs, 2)
+    assert.equal(errors.length, 1, "the error is reported, not swallowed silently")
+
+    source.value = 2
+    assert.equal(runs, 2, "the old dependency must be released by the failing run")
+
+    other.value = 1
+    assert.equal(runs, 3, "the dependency the failing run took must be kept")
+
+    handle.dispose()
+    other.value = 2
+    assert.equal(runs, 3, "dispose releases deps even after a throw")
+  } finally {
+    restore()
+  }
+})
+
+test("dispose releases deps even when a cleanup throws", () => {
+  const { errors, restore } = captureSubscriberErrors()
+  try {
+    const source = new Signal(0)
+    let runs = 0
+    const handle = createEffect(() => {
+      runs++
+      void source.value
+      onCleanup(() => {
+        throw new Error("cleanup boom")
+      })
+    })
+
+    assert.throws(() => handle.dispose(), /cleanup boom/, "the cleanup error surfaces")
+    source.value = 1
+    assert.equal(runs, 1, "the subscription must be gone despite the throwing cleanup")
+    assert.equal(errors.length, 0)
+  } finally {
+    restore()
+  }
+})
+
+test("cleanups run in their own tracking context", () => {
+  const outer = new Signal(0)
+  const inner = new Signal(0)
+  let outerRuns = 0
+
+  effect(() => {
+    outerRuns++
+    void outer.value
+    effect(() => {
+      // An inner effect's cleanup must not register `inner` on the outer effect.
+      onCleanup(() => {
+        void inner.value
+      })
+    })
+    void inner.value
+  })
+
+  const before = outerRuns
+  inner.value = 1 // the inner effect re-runs; its cleanup reads `inner`
+  assert.equal(outerRuns, before + 1, "the outer effect tracks inner exactly once per run")
+})
+
+test("a throwing subscriber does not stop the other subscribers", () => {
+  const { errors, restore } = captureSubscriberErrors()
+  try {
+    const signal = new Signal(0)
+    let healthy = 0
+    signal.subscribe(() => {
+      throw new Error("bad subscriber")
+    })
+    effect(() => {
+      void signal.value
+      healthy++
+    })
+
+    signal.value = 1
+    assert.equal(healthy, 2, "the second subscriber still ran")
+    assert.equal(errors.length, 1, "the failure is reported once")
+  } finally {
+    restore()
+  }
+})
+
+test("a throwing initial run surfaces to the caller and keeps deps clean", () => {
+  const { restore } = captureSubscriberErrors()
+  try {
+    const source = new Signal(0)
+    assert.throws(() => createEffect(() => {
+      void source.value
+      throw new Error("first run boom")
+    }), /first run boom/)
+
+    // The failed run must not leave a subscription behind.
+    source.value = 1
+    assert.equal(source.peek(), 1)
+  } finally {
+    restore()
+  }
 })
