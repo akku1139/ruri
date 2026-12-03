@@ -46,12 +46,8 @@ jobs:
           node-version: 23.x
           cache: pnpm
       - run: pnpm install
-      - name: Regression tests must fail without their fix
-        env:
-          # Pinned on purpose: a moving ref would make the range empty after a
-          # push, i.e. report success without checking anything.
-          BASE_REF: 71af4b839cff17fb1c3113ce1bbf6923eaf7fe6b
-        run: node bench/verify-regressions.mjs
+      # `pnpm test` includes the per-fix regression proof
+      # (bench/verify-regressions.mjs), which needs the full history pinned above.
       - run: pnpm run test:${{ matrix.type }}
       - run: pnpm run test:${{ matrix.type }} --trace-warnings
         if: ${{ failure() }}
