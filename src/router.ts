@@ -37,6 +37,9 @@ interface CompiledRoute {
   handler: (context: RouteContext) => Node
 }
 
+/** Escapes regex metacharacters so a literal path segment stays literal. */
+const escapeRegExp = (segment: string): string => segment.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
 const compile = (pattern: string, handler: RouteHandler): CompiledRoute => {
   const keys: Array<string> = []
   const regexSource = pattern
@@ -46,7 +49,9 @@ const compile = (pattern: string, handler: RouteHandler): CompiledRoute => {
           keys.push(segment.slice(1))
           return "([^/]+)"
         }
-        return segment
+        // A static segment is literal text, not a pattern: `/v1.0` must not also
+        // match `/v1x0`, and `/a+b` must not match `/aaab`.
+        return escapeRegExp(segment)
       })
       .join("/")
   return { pattern: new RegExp(`^${regexSource}/?$`), keys, handler }
