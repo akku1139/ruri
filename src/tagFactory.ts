@@ -218,6 +218,16 @@ export const markBound = (element: AnyElement): void => {
   boundGeneration++
 }
 
+/**
+ * Marks any node (a text node with a signal binding, an element) as carrying a
+ * binding. `hasBoundSubtree` walks the tree, so a marked text node makes its
+ * whole row unpatchable.
+ */
+export const markBoundNode = (node: object): void => {
+  boundElements.add(node)
+  boundGeneration++
+}
+
 export const hasBoundSubtree = (root: Node): boolean => {
   const stack: Array<Node> = [root]
   while(stack.length > 0) {
@@ -268,6 +278,12 @@ const appendChild = (parent: Node & ParentNode, child: Child): void => {
     registerCleanup(text, () => {
       child.unsubscribe(update)
     })
+    // A signal binding is not patchable: re-rendering a row in place would copy
+    // the text into the old node while the old node keeps its own subscription,
+    // so the fresh signal would never reach the DOM and the stale one would keep
+    // writing to it. Mark the bound node itself - it may sit inside a fragment
+    // row, where there is no enclosing element to mark.
+    markBoundNode(text)
     parent.append(text)
     return
   }

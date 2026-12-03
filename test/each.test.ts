@@ -440,3 +440,61 @@ test("a fragment row keeps all of its nodes", () => {
   items.value = []
   assert.deepEqual(rows(), [], "removing the row must remove every node of it")
 })
+
+test("a row with a signal child is swapped, so the new signal drives it", () => {
+  // Patching such a row in place copies the new text into the old node, which
+  // keeps its own subscription: the fresh signal never reaches the DOM and the
+  // stale one keeps writing to it.
+  const first = new Signal("one")
+  const second = new Signal("two")
+  const entries = new Signal<readonly { id: number, binding: Signal<string> }[]>([{ id: 1, binding: first }])
+
+  const list = tags.ul({}, each(
+    entries,
+    (entry) => tags.li({}, entry.binding) as never,
+    { key: (entry) => entry.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const rowText = () => (list as unknown as ShimElement).childNodes
+      .find((node) => (node as ShimElement).tagName === "LI")?.textContent
+  assert.equal(rowText(), "one")
+
+  entries.value = [{ id: 1, binding: second }]
+  assert.equal(rowText(), "two")
+
+  second.value = "TWO"
+  assert.equal(rowText(), "TWO", "the new binding must drive the row")
+
+  first.value = "ONE"
+  assert.equal(rowText(), "TWO", "the replaced binding must be unsubscribed")
+})
+
+test("a signal inside a row's fragment is swapped too", () => {
+  // The fragment has no element to mark, so the binding is the only thing that
+  // can make the row unpatchable - patching it would leave the old subscription
+  // writing into the reused text node.
+  const first = new Signal("one")
+  const second = new Signal("two")
+  const entries = new Signal<readonly { id: number, binding: Signal<string> }[]>([{ id: 1, binding: first }])
+
+  const list = tags.ul({}, each(
+    entries,
+    (entry) => tags.li({}, jsx(Fragment, { children: entry.binding }) as never) as never,
+    { key: (entry) => entry.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const rowText = () => (list as unknown as ShimElement).childNodes
+      .find((node) => (node as ShimElement).tagName === "LI")?.textContent
+  assert.equal(rowText(), "one")
+
+  entries.value = [{ id: 1, binding: second }]
+  second.value = "TWO"
+  assert.equal(rowText(), "TWO", "the new binding must drive the row")
+
+  first.value = "ONE"
+  assert.equal(rowText(), "TWO", "the replaced binding must be unsubscribed")
+})
