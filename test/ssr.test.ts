@@ -219,3 +219,22 @@ test("comment data cannot close the comment", async () => {
   assert.doesNotMatch(html.slice(4, -3), /-->/)
   assert.equal(html, `<!--a - -> <script>alert(1)</script>-->`)
 })
+
+test("a bare tr under table is serialized inside an implied tbody", () => {
+  // The HTML parser inserts <tbody>; emitting it keeps the markup identical to
+  // the tree the browser builds, so hydration can adopt it.
+  assert.equal(
+    renderToString(tags.table({}, tags.tr({}, tags.td({}, "a")))),
+    "<table><tbody><tr><td>a</td></tr></tbody></table>",
+  )
+  assert.equal(
+    renderToString(tags.table({}, tags.tr({}, tags.td({}, "a")), tags.tr({}, tags.td({}, "b")))),
+    "<table><tbody><tr><td>a</td></tr><tr><td>b</td></tr></tbody></table>",
+    "consecutive rows share one section",
+  )
+  assert.equal(
+    renderToString(tags.table({}, tags.tbody({}, tags.tr({}, tags.td({}, "a"))))),
+    "<table><tbody><tr><td>a</td></tr></tbody></table>",
+    "an explicit section is not doubled",
+  )
+})

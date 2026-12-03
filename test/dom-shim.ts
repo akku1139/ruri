@@ -23,6 +23,9 @@ const serializeNode = (node: ShimNode): string => {
   return node.data
 }
 
+/** Sections a <tr> may live in; anything else means the parser inserts <tbody>. */
+const TABLE_SECTIONS = new Set(["thead", "tbody", "tfoot"])
+
 // https://html.spec.whatwg.org/multipage/syntax.html#void-elements
 const VOID_ELEMENTS = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input",
@@ -499,6 +502,16 @@ export const parseHtml = (html: string): ShimElement => {
       const element = new ShimElement(rawName, namespaceFor(rawName))
       for(const attributeMatch of attributeText.matchAll(/([^\s=/]+)(?:="([^"]*)")?/g)) {
         element.setAttribute(attributeMatch[1] ?? "", attributeMatch[2] ?? "")
+      }
+      // Browser tree construction inserts the elements a table implies:
+      // <table><tr> becomes table > tbody > tr. Reproducing it keeps the shim
+      // honest - hydration must cope with the DOM the browser really builds.
+      const parent = stack.at(-1)!
+      const parentName = parent.tagName.toLowerCase()
+      if(rawName.toLowerCase() === "tr" && parentName === "table" && !TABLE_SECTIONS.has(parentName)) {
+        const tbody = new ShimElement("tbody", parent.namespaceURI)
+        parent.append(tbody)
+        stack.push(tbody)
       }
       stack.at(-1)!.append(element)
       if(!selfClose && !VOID_ELEMENTS.has(rawName.toLowerCase())) {

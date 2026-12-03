@@ -288,6 +288,18 @@ const appendChild = (parent: Node & ParentNode, child: Child): void => {
     return
   }
   if(typeof child === "object") {
+    const section = (parent as Node).nodeType === 1 ? sectionFor(parent, child) : null
+    if(section !== null) {
+      const last = parent.childNodes[parent.childNodes.length - 1] as (Node & ParentNode) | undefined
+      if(last !== undefined && (last as { tagName?: string }).tagName?.toLowerCase() === section) {
+        last.append(child as Node)
+        return
+      }
+      const wrapper = document.createElement(section)
+      parent.append(wrapper)
+      wrapper.append(child as Node)
+      return
+    }
     parent.append(child as Node)
     mountEachAnchor(child)
     return
@@ -406,6 +418,27 @@ const applyServerAttribute = (element: ServerElement, name: string, value: unkno
   element.setAttribute(name, stringifyChild(value))
 }
 
+/**
+ * The browser inserts a `<tbody>` between `<table>` and a bare `<tr>`; the
+ * server tree and the client tree must contain it too, or hydration replays a
+ * blueprint that cannot match the DOM the browser built.
+ * https://html.spec.whatwg.org/multipage/tables.html#the-tbody-element
+ */
+const sectionFor = (parent: Node | ServerElement | ServerFragment, child: unknown): string | null => {
+  const parentName = (parent instanceof ServerElement
+      ? parent.tagName
+      : (parent as { tagName?: string }).tagName)?.toLowerCase()
+  if(parentName !== "table") {
+    return null
+  }
+  const childName = child instanceof ServerElement
+      ? child.tagName
+      : typeof child === "object" && child !== null && "tagName" in (child as object)
+          ? String((child as { tagName: string }).tagName).toLowerCase()
+          : null
+  return childName === "tr" ? "tbody" : null
+}
+
 const appendServerChild = (parent: ServerElement | ServerFragment, child: Child): void => {
   if(isSkippedChild(child)) {
     return
@@ -432,6 +465,19 @@ const appendServerChild = (parent: ServerElement | ServerFragment, child: Child)
     return
   }
   if(typeof child === "object") {
+    const section = parent instanceof ServerElement ? sectionFor(parent, child) : null
+    if(section !== null) {
+      // Reuse the tbody already at the end, so consecutive rows share one.
+      const last = parent.childNodes[parent.childNodes.length - 1]
+      if(last instanceof ServerElement && last.tagName === section) {
+        last.append(child as ServerElement)
+        return
+      }
+      const wrapper = new ServerElement(section, (parent as ServerElement).namespaceURI)
+      wrapper.append(child as ServerElement)
+      parent.append(wrapper)
+      return
+    }
     parent.append(child as unknown as ServerElement | ServerFragment)
     return
   }

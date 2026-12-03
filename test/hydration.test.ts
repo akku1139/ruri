@@ -255,3 +255,18 @@ test("hydrate rejects an innerHTML child that renders different markup", () => {
   assert.notEqual(container.childNodes[0], serverRoot, "different innerHTML must not be adopted")
   assert.equal(container.textContent, "client")
 })
+
+test("hydrate adopts a table whose tbody the parser implies", () => {
+  // SSR used to emit <table><tr>, the browser builds <table><tbody><tr>, and the
+  // mismatch forced a full client render of every table.
+  const ssrHtml = renderServerSide((): HTMLElement => tags.table({}, tags.tr({}, tags.td({}, "a"))))
+  assert.match(ssrHtml, /<tbody>/, "the server markup must match what the browser builds")
+
+  installDom()
+  const container = document.createElement("div")
+  const serverRoot = fillContainer(container, ssrHtml)
+  assert.equal((serverRoot.childNodes[0] as unknown as ShimElement).tagName, "TBODY")
+
+  hydrate(container, (): HTMLElement => tags.table({}, tags.tr({}, tags.td({}, "a"))))
+  assert.equal(container.childNodes[0], serverRoot, "the SSR table must be adopted")
+})
