@@ -407,8 +407,15 @@ const drainPendingSubscribers = (): void => {
     return
   }
   batchDepth++
-  // One run per subscriber per batch, however many of its deps fired.
-  const notifiedInBatch = new Set<Subscriber>()
+  // One run per subscriber per *drain round*, however many of its deps fired, so
+  // an effect that reads two changed signals runs once rather than twice.
+  //
+  // An effect may also write a signal it (indirectly) depends on. It is then
+  // re-queued, and skipping it because it "already ran in this batch" would leave
+  // it having observed the value from *before* its own write - a stale final
+  // observation, not just an extra render. Such a subscriber therefore runs again,
+  // once per pending round; a write that stops producing changes ends the loop.
+  const notifiedInRound = new Set<Subscriber>()
   try {
     while(pendingSubscribers.size > 0) {
       // Derived values first, whenever any are pending.
@@ -427,15 +434,14 @@ const drainPendingSubscribers = (): void => {
       // `takePending` always removes what it returns, so the queue strictly
       // shrinks and the loop terminates.
       for(const subscriber of batch) {
-        // An effect that reads two changed signals was queued twice; a batch is
-        // one update round, so the second notification would observe the same
-        // state.
-        if(notifiedInBatch.has(subscriber)) {
+        if(notifiedInRound.has(subscriber)) {
           continue
         }
-        notifiedInBatch.add(subscriber)
+        notifiedInRound.add(subscriber)
         notify(subscriber)
       }
+      // The next round sees any subscriber that (re-)queued itself.
+      notifiedInRound.clear()
     }
   } finally {
     batchDepth--

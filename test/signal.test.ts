@@ -636,3 +636,48 @@ test("an effect that queues a derived subscriber does not spin", () => {
   dispose()
   observer()
 })
+
+test("an effect that writes its own dependency re-runs and ends on the final value", () => {
+  // The batch used to skip a subscriber that had already run, even when the
+  // subscriber itself queued the change - leaving it having observed the value
+  // from before its own write (stale, not merely an extra render).
+  const trigger = new Signal(false)
+  const source = new Signal(0)
+  const doubled = derived(() => source.value * 2)
+  const seen: Array<number> = []
+
+  const dispose = effect(() => {
+    const current = doubled.value
+    if(trigger.value) {
+      seen.push(current)
+      source.value = 1
+    }
+  })
+
+  batch(() => {
+    trigger.value = true
+  })
+  dispose()
+
+  assert.equal(doubled.peek(), 2)
+  assert.deepEqual(seen, [0, 2], "the effect must also observe the value its own write produced")
+})
+
+test("two independent effects still run once per batch", () => {
+  const left = new Signal(0)
+  const right = new Signal(0)
+  let runs = 0
+  const dispose = effect(() => {
+    void left.value
+    void right.value
+    runs++
+  })
+
+  batch(() => {
+    left.value = 1
+    right.value = 1
+  })
+  dispose()
+
+  assert.equal(runs, 2, "initial + one coalesced update")
+})
