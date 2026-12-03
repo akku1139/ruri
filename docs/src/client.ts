@@ -1,5 +1,6 @@
 // Client runtime for the docs: SPA navigation over per-page JSON chunks with
 // hover prefetching, plus live ruri playgrounds.
+import { unmount } from "ruri"
 import type { PageDataJson } from "../types.ts"
 
 const CONTENT_ID = "content"
@@ -40,6 +41,11 @@ const fetchChunk = async (slug: string): Promise<PageDataJson> => {
   return promise
 }
 
+/** Drops the chunk cache (dev/test only). */
+export const clearChunkCache = () => {
+  chunkCache.clear()
+}
+
 export const prefetchPage = (slug: string) => {
   if(!slug) {
     return
@@ -55,11 +61,21 @@ const tocLink = (heading: string) => {
   return link
 }
 
+/** Slug of the page currently in the DOM. */
+let currentSlug: string | null = null
+/** Monotonic id of the newest navigation; older responses are discarded. */
+let navigationGeneration = 0
+
 const applyPage = (page: PageDataJson) => {
   const content = document.getElementById(CONTENT_ID)
   if(!content) {
     return
   }
+  currentSlug = page.slug
+  // innerHTML drops the old page's DOM without unmounting it, so ruri's signal
+  // subscriptions (playgrounds, reactive demos) would stay alive. Tear the
+  // subtree down first.
+  unmount(content)
   content.innerHTML = page.contentHtml
 
   const toc = document.getElementById(TOC_ID)
@@ -78,8 +94,19 @@ const applyPage = (page: PageDataJson) => {
 }
 
 const navigate = async (slug: string, { push = true }: { push?: boolean } = {}) => {
+  // Clicking the page you are already on must not rebuild it (and must not push
+  // a duplicate history entry).
+  if(slug === currentSlug) {
+    return
+  }
+  // Only the newest navigation may render: two quick clicks would otherwise be
+  // applied in completion order, showing an older page over a newer one.
+  const generation = ++navigationGeneration
   try {
     const page = await fetchChunk(slug)
+    if(generation !== navigationGeneration) {
+      return
+    }
     applyPage(page)
     if(push) {
       history.pushState({}, "", slug === "index" ? "index.html" : `${slug}.html`)
@@ -218,6 +245,9 @@ document.addEventListener("click", (event) => {
 
 // --- boot -------------------------------------------------------------------
 
+// The pre-rendered document is already showing this page: navigating to it must
+// not rebuild it.
+currentSlug = slugFromUrl(location.href)
 annotatePageLinks(document)
 loadPlaygrounds(document)
 

@@ -7,6 +7,9 @@
     "skipLibCheck": true,
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "types": ["node"],
+    // The docs import the framework as "ruri" (an import map in the browser,
+    // the package export here) so the same specifier runs everywhere.
+    "paths": { "ruri": ["../src/index.ts"] },
   },
   "include": ["./**/*.ts", "./src/**/*.ts"],
   "exclude": ["node_modules", "dist"]

@@ -1,7 +1,22 @@
 // happy-dom smoke test for the docs SPA: pre-rendered pages (no-JS readable),
 // chunk navigation with hover-prefetch, playground execution, title/toc updates.
+import { register } from "node:module"
 import { Window } from "happy-dom"
 import { readFile } from "node:fs/promises"
+
+// The docs client imports the framework as "ruri"; a browser resolves that
+// through the document's import map, a module loader needs this hook.
+register(new URL("./ruri-loader.mjs", import.meta.url))
+
+// Playground modules are `blob:` URLs; keep their source so the loader can run
+// them (a browser does this natively).
+const createObjectURL = URL.createObjectURL
+URL.createObjectURL = (blob) => {
+  const url = createObjectURL.call(URL, blob)
+  ;(globalThis.__ruriBlobSources ??= new Map()).set(url, "")
+  void blob.text().then((source) => globalThis.__ruriBlobSources.set(url, source))
+  return url
+}
 
 const DOCS_DIST = new URL("../docs/dist/", import.meta.url)
 
@@ -9,10 +24,18 @@ const window = new Window({ url: "http://localhost:4173/index.html" })
 for(const key of ["window", "document", "Node", "Element", "HTMLElement", "HTMLAnchorElement", "SVGElement", "Text", "Comment", "DOMParser", "MouseEvent", "getComputedStyle", "requestAnimationFrame", "history", "location"]) {
   try { globalThis[key] = window[key] } catch {}
 }
+const delayMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
 const fetchedPaths = []
+/** Artificial latency per chunk, so response order can be controlled. */
+const chunkDelay = new Map()
 globalThis.fetch = async (input) => {
   const url = new URL(String(input), "http://localhost:4173")
   let path = url.pathname.replace(/^\//, "")
+  const wait = chunkDelay.get(path.replace(/^chunks\//, "").replace(/\.json$/, ""))
+  if(wait !== undefined) {
+    await delayMs(wait)
+  }
   fetchedPaths.push(path)
   if(path === "" || path.endsWith(".html") || path === "client.js" || path === "styles.css" || path.startsWith("ruri/")) {
     if(path === "") path = "index.html"
@@ -53,6 +76,7 @@ check(
 )
 
 const chunkFetches = () => fetchedPaths.filter((path) => path.startsWith("chunks/"))
+console.error("fetched at boot:", JSON.stringify(fetchedPaths))
 check(
   "boot does not fetch page chunks when content is inlined",
   chunkFetches().length === 0,
@@ -117,6 +141,44 @@ check(
   "SPA return to index restores home content",
   (document.getElementById("content")?.textContent ?? "").length > 20,
 )
+
+// --- navigation identity & races -------------------------------------------
+
+// Clicking the page already on screen must be a no-op: no rebuild, no extra
+// history entry.
+const historyBefore = history.length
+const contentBefore = document.getElementById("content").textContent
+// The page just rendered is whichever link is marked active.
+const activeLink = document.querySelector("[data-nav].active")
+const currentLink = activeLink ?? [...document.querySelectorAll("[data-nav]")][0]
+currentLink.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }))
+await delay(100)
+check(
+  "clicking the current page does not rebuild it",
+  document.getElementById("content").textContent === contentBefore && history.length === historyBefore,
+)
+
+// Two quick navigations must end on the *last* one clicked, whatever order the
+// chunk responses arrive in.
+const chunksBefore = fetchedPaths.filter((path) => path.startsWith("chunks/")).length
+const reactivity = [...document.querySelectorAll("[data-nav]")].find((a) => a.dataset.nav === "reactivity")
+const utilities = [...document.querySelectorAll("[data-nav]")].find((a) => a.dataset.nav === "utilities")
+// Start from a cold cache so the delayed response really is in flight when the
+// second navigation completes.
+const client = await import(new URL("../docs/dist/client.js", import.meta.url))
+client.clearChunkCache()
+// Make the *first* click resolve last.
+chunkDelay.set("reactivity", 200)
+chunkDelay.set("utilities", 0)
+reactivity.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }))
+utilities.dispatchEvent(new window.MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }))
+await delay(400)
+check(
+  "the newest navigation wins",
+  document.title === "Utilities · ruri",
+)
+chunkDelay.clear()
+void chunksBefore
 
 for(const [name, ok] of results) {
   if(!ok) {
