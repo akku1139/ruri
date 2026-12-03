@@ -6,6 +6,7 @@ import { installDom, ShimElement as ElementShim, uninstallDom } from "./dom-shim
 import { effect, Signal } from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 import { hydrate, unmount } from "../src/render.ts"
+import { ServerRaw } from "../src/server/element.ts"
 import { each } from "../src/each.ts"
 import type { Child } from "../src/types.ts"
 import { Fragment, jsx } from "../src/jsx-runtime.ts"

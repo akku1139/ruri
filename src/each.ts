@@ -1,6 +1,6 @@
 import { hydrationState } from "./internal/hydrationState.ts"
 import { Signal, createEffect, type ReactiveHandle } from "./signal.ts"
-import { ServerFragment, ServerRaw } from "./server/element.ts"
+import { ServerFragment, ServerRaw, ServerText } from "./server/element.ts"
 import type { Child } from "./types.ts"
 import { registerCleanup, runCleanupsFor } from "./utils/cleanup.ts"
 import { hasBoundSubtree, takeBoundGeneration } from "./tagFactory.ts"
@@ -438,7 +438,12 @@ const createRow = <T>(
     const rendered = renderRow(controller.render, item, indexSignal, true)
     // On the server a row is already-serialized markup, not a DOM node: append it
     // raw so the parent element does not escape it a second time.
-    const staticNode = new ServerRaw(rendered.serverText ?? "") as unknown as Node
+    // `renderRow` hands back serialized markup for element rows, but a *string*
+    // row is user text: the client makes it a text node, so SSR must emit it as
+    // text (escaped) or `<img onerror=…>` in a list item becomes an element.
+    const staticNode = (rendered.raw === false && rendered.nodes.length === 0
+      ? new ServerText(rendered.serverText ?? "")
+      : new ServerRaw(rendered.serverText ?? "")) as unknown as Node
     return {
       key: keyOf(controller, item),
       // The nodes the row stands for (a fragment row is two), which is what
@@ -880,6 +885,8 @@ interface RowRender {
    * the adopted DOM by it.
    */
   topLevelNodes: number
+  /** Whether `serverText` is markup (false for a plain string row). */
+  raw: boolean
 }
 
 /**
@@ -917,16 +924,17 @@ const renderRow = <T>(
   }
   if(typeof rendered === "string" || typeof rendered === "number") {
     if(serverMode) {
-      return { nodes: [], serverText: String(rendered), topLevelNodes: 1 }
+      // `nodes` stays empty and `raw` is false: this is text, not markup.
+      return { nodes: [], serverText: String(rendered), topLevelNodes: 1, raw: false }
     }
-    return { nodes: [document.createTextNode(String(rendered))], serverText: null, topLevelNodes: 1 }
+    return { nodes: [document.createTextNode(String(rendered))], serverText: null, topLevelNodes: 1, raw: false }
   }
   if((rendered as Node).nodeType === 11) {
     // A JSX fragment row: its children are moved out on insertion, so take the
     // snapshot now and treat the row as a range of siblings.
     const fragment = rendered as DocumentFragment
     const children = [...fragment.childNodes]
-    return { nodes: children, serverText: null, topLevelNodes: children.length }
+    return { nodes: children, serverText: null, topLevelNodes: children.length, raw: false }
   }
   if(serverMode) {
     // Server rows are appended as serialized text, so pass it through as well.
@@ -936,7 +944,8 @@ const renderRow = <T>(
       nodes: rendered instanceof ServerFragment ? rendered.childNodes as unknown as Array<Node> : [rendered as Node],
       serverText: (rendered as { serialize?: () => string }).serialize?.() ?? "",
       topLevelNodes: countTopLevelServerNodes(rendered),
+      raw: true,
     }
   }
-  return { nodes: [rendered as Node], serverText: null, topLevelNodes: 1 }
+  return { nodes: [rendered as Node], serverText: null, topLevelNodes: 1, raw: false }
 }

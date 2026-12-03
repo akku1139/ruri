@@ -4,7 +4,9 @@ import { Signal, derived } from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 import { Fragment, jsx } from "../src/jsx-runtime.ts"
 import { renderToString } from "../src/server/renderToString.ts"
+import { ServerRaw } from "../src/server/element.ts"
 import { portal } from "../src/portal.ts"
+import { each } from "../src/each.ts"
 
 test("serializes a basic tree", () => {
   const html = renderToString(
@@ -237,4 +239,19 @@ test("a bare tr under table is serialized inside an implied tbody", () => {
     "<table><tbody><tr><td>a</td></tr></tbody></table>",
     "an explicit section is not doubled",
   )
+})
+
+test("a string row is text, not markup", () => {
+  // The client renders a string row with createTextNode; SSR emitted it verbatim
+  // as ServerRaw, so user data in a list item became live HTML.
+  const payload = "<img src=x onerror=alert(1)>"
+  const html = renderToString(tags.ul({}, each(new Signal<readonly string[]>([payload]), (item: string) => item as never)))
+  assert.doesNotMatch(html, /<img/, "a string row must be escaped")
+  assert.match(html, /&lt;img/, "and it must appear as text")
+})
+
+test("a ServerRaw row is still emitted verbatim", () => {
+  // Explicit raw output stays possible - that is the contract of ServerRaw.
+  const html = renderToString(tags.ul({}, each(new Signal<readonly number[]>([1]), () => new ServerRaw("<i>a</i>") as never)))
+  assert.match(html, /<i>a<\/i>/)
 })
