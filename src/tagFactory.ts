@@ -95,6 +95,41 @@ const isSignalLike = (value: unknown): value is SignalLike<unknown> =>
   value !== null && typeof value === "object"
   && "peek" in value && "subscribe" in value && "value" in value
 
+/**
+ * HTML boolean attributes are true when *present* (`hidden`, `disabled`,
+ * `checked`); their value is always the empty string and `false` removes them.
+ *
+ * ARIA and enumerated attributes carry the *string* "true" / "false":
+ * `aria-hidden="false"` is meaningful and `contenteditable="false"` is the
+ * default. Treating those like HTML booleans silently changes their meaning.
+ * https://html.spec.whatwg.org/multipage/common-microsyntaxes.html#boolean-attributes
+ */
+const HTML_BOOLEAN_ATTRIBUTES = new Set([
+  "allowfullscreen", "async", "autofocus", "autoplay", "checked", "controls",
+  "default", "defer", "disabled", "formnovalidate", "hidden", "inert",
+  "ismap", "itemscope", "loop", "multiple", "muted", "nomodule", "novalidate",
+  "open", "playsinline", "readonly", "required", "reversed", "selected",
+  "shadowrootclonable", "shadowrootdelegatesfocus", "shadowrootserializable",
+])
+
+/** Attributes whose boolean values serialize as the string "true" / "false". */
+const isStringifiedBooleanAttribute = (name: string): boolean =>
+  name.startsWith("aria-") || !HTML_BOOLEAN_ATTRIBUTES.has(name.toLowerCase())
+
+/** Applies a boolean attribute with the semantics of its own attribute class. */
+const applyBooleanAttribute = (element: AnyElement | ServerElement, name: string, value: boolean): void => {
+  if(!isStringifiedBooleanAttribute(name)) {
+    if(value) {
+      element.setAttribute(name, "")
+    } else {
+      element.removeAttribute(name)
+    }
+    return
+  }
+  // ARIA / enumerated: keep the attribute, carry the meaning in its value.
+  element.setAttribute(name, value ? "true" : "false")
+}
+
 export const applyAttribute = (element: AnyElement, name: string, value: unknown): void => {
   if(name === "class") {
     const classes = classValueToString(value)
@@ -132,12 +167,13 @@ export const applyAttribute = (element: AnyElement, name: string, value: unknown
     }
     return
   }
-  if(value === null || value === undefined || value === false) {
+  if(value === null || value === undefined) {
     element.removeAttribute(name)
     return
   }
-  if(value === true) {
-    element.setAttribute(name, "")
+  if(typeof value === "boolean") {
+    // HTML booleans are presence-based; ARIA / enumerated carry "true"/"false".
+    applyBooleanAttribute(element, name, value)
     return
   }
   if(typeof value === "string") {
@@ -320,14 +356,16 @@ const applyServerAttribute = (element: ServerElement, name: string, value: unkno
     }
     return
   }
-  if(value === null || value === undefined || value === false) {
+  if(value === null || value === undefined) {
     return
   }
   if(typeof value === "function") {
     return
   }
-  if(value === true) {
-    element.setAttribute(name, "")
+  if(typeof value === "boolean") {
+    // Same rule as the client: HTML booleans are presence-based, ARIA and
+    // enumerated attributes serialize "true"/"false" and are never dropped.
+    applyBooleanAttribute(element, name, value)
     return
   }
   if(Array.isArray(value)) {

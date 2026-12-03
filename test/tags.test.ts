@@ -191,3 +191,35 @@ test("reactive value coerces numbers to their string form", () => {
   value.value = 42
   assert.equal(input.value, "42")
 })
+
+test("aria attributes serialize boolean values as \"true\" / \"false\"", () => {
+  const element = asShim(tags.div({ "aria-hidden": true, "aria-checked": false }))
+  assert.equal(element.getAttribute("aria-hidden"), "true", "present-but-empty loses the meaning")
+  assert.equal(element.getAttribute("aria-checked"), "false", "false is a meaningful value, not absence")
+})
+
+test("enumerated attributes keep boolean false as a value", () => {
+  const element = asShim(tags.div({ contenteditable: false, draggable: false, spellcheck: true }))
+  assert.equal(element.getAttribute("contenteditable"), "false")
+  assert.equal(element.getAttribute("draggable"), "false")
+  assert.equal(element.getAttribute("spellcheck"), "true")
+})
+
+test("html boolean attributes stay presence-based", () => {
+  const shown = asShim(tags.div({ hidden: true }))
+  assert.equal(shown.getAttribute("hidden"), "", "a boolean attribute carries no value")
+
+  const hiddenAgain = new Signal<boolean | null>(true)
+  const element = asShim(tags.div({ hidden: hiddenAgain }))
+  hiddenAgain.value = false
+  assert.equal(element.getAttribute("hidden"), null, "false removes a boolean attribute")
+})
+
+test("aria boolean bindings update through the string form", () => {
+  const expanded = new Signal(false)
+  const button = asShim(tags.button({ "aria-expanded": expanded }))
+  assert.equal(button.getAttribute("aria-expanded"), "false")
+
+  expanded.value = true
+  assert.equal(button.getAttribute("aria-expanded"), "true")
+})

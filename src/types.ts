@@ -72,12 +72,17 @@ type EventHandlers = GeneratedGlobalEventHandlers & {
   [K: `on${string}`]: ((event: any) => unknown) | undefined
 }
 
+/**
+ * `data-*` / `aria-*` accept reactive bindings like every other attribute: the
+ * runtime applies them through applyAttribute, which understands signals.
+ * (`aria-*` values are strings in ARIA, so booleans serialize as "true"/"false".)
+ */
 type DataAttributes = {
-  [K: `data-${string}`]: string | number
+  [K: `data-${string}`]: string | number | SignalLike<string | number> | null
 }
 
 type AriaAttributes = {
-  [K: `aria-${string}`]: string | number | boolean
+  [K: `aria-${string}`]: string | number | boolean | SignalLike<string | number | boolean | null> | null
 }
 
 /**
