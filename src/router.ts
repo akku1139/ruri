@@ -150,6 +150,11 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
     path.value = next
     lastRenderedPath = next
     const view = resolve(next)
+    if(container.childNodes.length === 1 && container.childNodes[0] === view) {
+      // The route returned the node that is already mounted (a page adopting its
+      // pre-rendered markup): re-inserting it would drop focus and scroll.
+      return
+    }
     runCleanupsFor(container as unknown as object)
     container.replaceChildren(view)
   }
