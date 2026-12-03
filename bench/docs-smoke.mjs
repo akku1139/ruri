@@ -138,7 +138,9 @@ check("playground on navigated page", [...document.querySelectorAll(".playground
 await clickNav("index")
 check(
   "SPA return to index restores home content",
-  (document.getElementById("content")?.textContent ?? "").length > 20,
+  // Content, not length: a stale page is just as long as the right one.
+  (document.getElementById("content")?.textContent ?? "").includes("ruri is a small UI framework")
+    && document.title === "Introduction · ruri",
 )
 
 // --- navigation identity & races -------------------------------------------

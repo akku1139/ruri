@@ -7,6 +7,7 @@ import { effect, Signal } from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 import { hydrate, unmount } from "../src/render.ts"
 import { each } from "../src/each.ts"
+import { Fragment, jsx } from "../src/jsx-runtime.ts"
 import { renderToString } from "../src/server/renderToString.ts"
 
 const fillContainer = (container: HTMLElement, html: string): ShimElement => {
@@ -293,4 +294,29 @@ test("hydrate reconciles a root-level list", () => {
 
   items.value = ["a", "b", "c"]
   assert.deepEqual(rows(), ["a", "b", "c"], "the hydrated list must keep reconciling")
+})
+
+test("hydrate adopts an each() list whose rows span several nodes", () => {
+  // A row can render a fragment (`dt` + `dd`). The serialized markup flattens
+  // that, so hydration used to compare the flat node count with the item count and
+  // reject the whole list - falling back to a full client render.
+  interface Row { id: number, term: string, definition: string }
+  const items = new Signal<readonly Row[]>([
+    { id: 1, term: "a", definition: "b" },
+    { id: 2, term: "c", definition: "d" },
+  ])
+  const app = (): HTMLElement => tags.div({ id: "app" },
+    each(items, (row: Row) => jsx(Fragment, { children: [tags.dt({}, row.term), tags.dd({}, row.definition)] }) as never, {
+      key: (row: Row) => row.id,
+    }))
+  const ssrHtml = renderServerSide(app)
+
+  installDom()
+  const container = document.createElement("div")
+  const root = fillContainer(container, ssrHtml)
+  hydrate(container, app)
+
+  assert.equal(container.childNodes[0], root, "the SSR root must be adopted")
+  const texts = root.childNodes.map((node) => node.textContent).filter((text) => text !== "")
+  assert.equal(texts.join(""), "abcd")
 })

@@ -378,8 +378,24 @@ const adoptEachList = (
   const consumed = transplanter.realNodes.slice(start, transplanter.realIndex)
 
   const itemCount = fragment.controller.items.peek().length
-  if(consumed.length !== itemCount) {
-    throw new HydrationMismatchError(`each() rendered ${itemCount} items but found ${consumed.length} rows`)
+  // A row may span several siblings (a fragment row is `dt` + `dd`), so the flat
+  // node list is grouped by the counts recorded while serializing. Comparing the
+  // flat length against the item count would reject every such list and fall back
+  // to a full client render.
+  const counts = fragment.rowNodeCounts
+  const expected = counts.length === itemCount
+      ? counts.reduce((total, count) => total + count, 0)
+      : itemCount
+  if(consumed.length !== expected) {
+    throw new HydrationMismatchError(`each() rendered ${itemCount} items but found ${consumed.length} nodes`)
+  }
+
+  const ranges: Array<Array<Node>> = []
+  let offset = 0
+  for(let index = 0; index < itemCount; index++) {
+    const size = counts[index] ?? 1
+    ranges.push(consumed.slice(offset, offset + size))
+    offset += size
   }
 
   const anchor = document.createComment("ruri:each")
@@ -388,7 +404,7 @@ const adoptEachList = (
       ?? null
   realParent.insertBefore(anchor, reference)
 
-  initializeRows(anchor, fragment.controller, consumed)
+  initializeRows(anchor, fragment.controller, consumed, ranges)
   subscribeReconciliation(anchor, fragment.controller)
 }
 

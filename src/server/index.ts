@@ -226,7 +226,13 @@ const serveStaticFile = async (
     return null
   }
 
-  const relativePath = decodeURIComponent(pathname.slice(base.length))
+  let relativePath: string
+  try {
+    relativePath = decodeURIComponent(pathname.slice(base.length))
+  } catch {
+    // Malformed percent-encoding in a static path: a client mistake, not a fault.
+    throw new HttpError(400, "malformed percent-encoding in the request path")
+  }
   let filePath = path.resolve(path.join(rootDir, relativePath))
   // Lexical check first: `..` must never leave the root, whatever the
   // filesystem resolves to later.

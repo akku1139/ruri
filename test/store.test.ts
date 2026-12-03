@@ -114,3 +114,27 @@ test("deleting a property notifies and reads as undefined", () => {
   dispose()
   assert.deepEqual(seen, ["here", undefined])
 })
+
+test("a getter defined on a class prototype is tracked and never cached", () => {
+  // isAccessor() only looked at own descriptors, so a class getter was treated as
+  // plain data: cached, and reading it inside an effect tracked nothing.
+  class User {
+    first = "Ada"
+
+    get displayName(): string {
+      return `user:${this.first}`
+    }
+  }
+
+  const state = createStore(new User())
+  const seen: Array<string> = []
+  const dispose = effect(() => {
+    seen.push(state.displayName)
+  })
+
+  state.first = "Grace"
+  dispose()
+
+  assert.deepEqual(seen, ["user:Ada", "user:Grace"])
+  assert.equal(state.displayName, "user:Grace")
+})

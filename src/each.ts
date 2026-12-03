@@ -106,7 +106,9 @@ export const each = <T>(
   if(typeof document === "undefined" || hydrationState.depth > 0) {
     const fragment = new EachFragment(controller)
     for(const [index, item] of items.peek().entries()) {
-      fragment.append(createRow(controller, item, index, { serverMode: true }).node as unknown as string)
+      const row = createRow(controller, item, index, { serverMode: true })
+      fragment.append(row.node as unknown as string)
+      fragment.rowNodeCounts.push(row.nodes.length)
     }
     return fragment as unknown as Node
   }
@@ -123,6 +125,14 @@ export const each = <T>(
 
 export class EachFragment<T> extends ServerFragment {
   readonly controller: EachController<T>
+  /**
+   * Real DOM nodes each row serializes to, in row order.
+   *
+   * A row may span several siblings (a fragment row is `dt` + `dd`), and the
+   * serialized markup flattens that structure - hydration needs the partition to
+   * hand every row the nodes that belong to it.
+   */
+  rowNodeCounts: Array<number> = []
 
   constructor(controller: EachController<T>) {
     super()
@@ -163,13 +173,22 @@ export const isEachFragment = (node: unknown): node is EachFragment<never> =>
   node instanceof EachFragment
 
 /** Builds live rows referencing already-rendered nodes (used by hydration). */
+/**
+ * Builds live rows around already-rendered DOM (hydration).
+ *
+ * `ranges` maps each item to the nodes it rendered (a fragment row is several);
+ * without it the list is assumed to be one node per item.
+ */
 export const initializeRows = <T>(
   anchor: Comment,
   controller: EachController<T>,
   nodes: Array<Node>,
+  ranges?: Array<Array<Node>>,
 ): void => {
-  controller.rows = controller.items.peek().map((item, index) =>
-      createRow(controller, item, index, { anchor, initialNode: nodes[index] }))
+  const items = controller.items.peek()
+  const rowNodes = ranges ?? items.map((_, index) => (nodes[index] === undefined ? [] : [nodes[index]!]))
+  controller.rows = items.map((item, index) =>
+      createRow(controller, item, index, { anchor, initialNodes: rowNodes[index] ?? [] }))
 }
 
 export const subscribeReconciliation = <T>(anchor: Comment, controller: EachController<T>): void => {
@@ -385,18 +404,25 @@ const createRow = <T>(
   controller: EachController<T>,
   item: T,
   index: number,
-  options: { serverMode?: boolean; anchor?: Comment; initialNode?: Node },
+  options: {
+    serverMode?: boolean
+    anchor?: Comment
+    /** The nodes the row starts with (one, or several for a fragment row). */
+    initialNodes?: Array<Node>
+  },
 ): Row<T> => {
   if(options.serverMode) {
     // SSR rows are never reconciled; skip real Signals and effects entirely.
     const indexSignal = ssrSignal(index)
-    const { serverText } = renderRow(controller.render, item, indexSignal, true)
+    const rendered = renderRow(controller.render, item, indexSignal, true)
     // On the server a row is already-serialized markup, not a DOM node: append it
     // raw so the parent element does not escape it a second time.
-    const staticNode = new ServerRaw(serverText ?? "") as unknown as Node
+    const staticNode = new ServerRaw(rendered.serverText ?? "") as unknown as Node
     return {
       key: keyOf(controller, item),
-      nodes: [staticNode],
+      // The nodes the row stands for (a fragment row is two), which is what
+      // hydration partitions the adopted DOM by.
+      nodes: rendered.nodes.length > 0 ? rendered.nodes : [staticNode],
       node: staticNode,
       index: indexSignal,
       patchable: true,
@@ -448,8 +474,8 @@ const createRow = <T>(
   // A row owns a *range* of sibling nodes: a fragment row (dt + dd, two <li>s,
   // …) contributes several. Tracking only the first would leave the rest of the
   // row in the DOM forever once it is replaced or removed.
-  let nodes: Array<Node> = options.initialNode === undefined ? [] : [options.initialNode]
-  const firstRendered = options.initialNode === undefined ? null : options.initialNode
+  let nodes: Array<Node> = options.initialNodes ?? []
+  const firstRendered = nodes[0] ?? null
   let firstRun = true
   let patchable = firstRendered === null ? true : !hasBoundSubtree(firstRendered)
 
@@ -844,7 +870,12 @@ const renderRow = <T>(
   }
   if(serverMode) {
     // Server rows are appended as serialized text, so pass it through as well.
-    const node = rendered as { serialize?: () => string }
+    const node = rendered as { serialize?: () => string, childNodes?: Array<unknown> }
+    // A JSX fragment row is a ServerFragment: its *children* are the real nodes,
+    // and the serialization flattens them - hydration needs that partition.
+    if(rendered instanceof ServerFragment) {
+      return { nodes: rendered.childNodes as unknown as Array<Node>, serverText: rendered.serialize() }
+    }
     return { nodes: [rendered as Node], serverText: node.serialize === undefined ? "" : node.serialize() }
   }
   return { nodes: [rendered as Node], serverText: null }

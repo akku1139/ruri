@@ -152,6 +152,12 @@ describe("createApp", () => {
     assert.equal(response.status, 404)
   })
 
+  test("malformed percent-encoding on a static path is a client error", async () => {
+    // decodeURIComponent used to run outside the try, so this was a 500.
+    const response = await fetch(`${baseUrl}/%E0%A4%A`)
+    assert.equal(response.status, 400)
+  })
+
   test("static files cannot be read through a symlink", async () => {
     // The lexical `..` check passes for a link that lives inside the root, but
     // stat()/readFile() follow it: containment must be re-checked on real paths.

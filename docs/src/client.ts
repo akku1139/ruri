@@ -5,7 +5,7 @@
 // contents, links, playgrounds, mobile drawer).
 import { createRouter } from "ruri"
 import { PAGES, pagePath, slugFromPath } from "../pages.ts"
-import { prefetchPage, routeView, showPage } from "./page.ts"
+import { prefetchPage, rememberPreRenderedPage, routeView, showPage } from "./page.ts"
 import type { PageDataJson } from "../types.ts"
 
 // --- playgrounds ------------------------------------------------------------
@@ -38,17 +38,25 @@ export const loadPlaygrounds = (root: ParentNode = document): void => {
         source
 
     const blobUrl = URL.createObjectURL(new Blob([moduleSource], { type: "text/javascript" }))
-    import(/* @vite-ignore */ blobUrl).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
-      view.textContent = `error: ${message}`
-      console.error(error)
-    })
+    import(/* @vite-ignore */ blobUrl)
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          view.textContent = `error: ${message}`
+          console.error(error)
+        })
+        .finally(() => {
+          // The module is loaded: release the URL, or every visit to a page with
+          // playgrounds keeps one more blob alive for the document's lifetime.
+          URL.revokeObjectURL(blobUrl)
+        })
   }
 }
 
 // --- router -----------------------------------------------------------------
 
 const slot = document.getElementById("content-slot")
+// Identify the markup the shell rendered *before* the router can replace it.
+rememberPreRenderedPage()
 const preRenderedSlug = slugFromPath(location.pathname)
 
 // Every page has a route. `pagePath` keeps the `.html` file names so the site

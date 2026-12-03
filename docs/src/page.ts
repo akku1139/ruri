@@ -6,6 +6,7 @@
 // pre-rendered is handed to the framework through the documented `innerHTML`
 // prop and the framework performs the DOM write.
 import { effect, render, tags, unmount } from "ruri"
+import { pagePath } from "../pages.ts"
 import type { PageDataJson } from "../types.ts"
 
 const { a, aside, div, span } = tags
@@ -109,17 +110,21 @@ export const routeView = (
     afterRender: (root: ParentNode) => void,
 ): Node => {
   const anchor = document.createComment(`ruri:docs:${slug}`)
-  if(slug === preRenderedSlug) {
-    for(const link of document.querySelectorAll<HTMLElement>("[data-nav]")) {
-      link.classList.toggle("active", link.dataset.nav === slug)
-    }
+
+  // The pre-rendered markup is only the page this *shell* was built for, and only
+  // while it is still mounted. After one navigation away it is gone, so the slug
+  // matching the boot page must be fetched like any other - otherwise going back
+  // to the start page re-adopted whatever page was on screen.
+  const canAdopt = slug === preRenderedSlug && isPreRenderedPageMounted(slot)
+  if(canAdopt) {
+    markActive(slug)
     // The router mounts by replacing the slot's children, so hand it the markup
     // the shell already rendered: an empty anchor would wipe the page.
-    const rendered = [...slot.childNodes]
     const fragment = document.createDocumentFragment()
-    fragment.append(...rendered)
+    fragment.append(...[...slot.childNodes])
     return fragment
   }
+
   void fetchChunk(slug)
       .then((page) => {
         // The router may have moved on: only draw if this view is still mounted.
@@ -128,7 +133,35 @@ export const routeView = (
         }
       })
       .catch(() => {
-        location.assign(slug === "index" ? "index.html" : `${slug}.html`)
+        // Same guard as the success path: a late failure for a page the user has
+        // already navigated away from must not reload the browser.
+        if(anchor.isConnected) {
+          location.assign(pagePath(slug))
+        }
       })
   return anchor
+}
+
+/**
+ * The content element the shell rendered, while it is still in the document.
+ *
+ * Identity, not a selector: every page has a `#content`, so "a #content exists"
+ * cannot tell the pre-rendered one from a later page's.
+ */
+let preRenderedContent: Element | null | undefined
+
+/** Remembers the pre-rendered content element (call once, before mounting). */
+export const rememberPreRenderedPage = (): void => {
+  preRenderedContent = document.getElementById(CONTENT_ID)
+}
+
+/** Whether the slot still holds the page the server rendered for this shell. */
+const isPreRenderedPageMounted = (slot: ParentNode): boolean =>
+  preRenderedContent != null && preRenderedContent.isConnected && slot.contains(preRenderedContent)
+
+/** Marks the sidebar entry of the page on screen. */
+const markActive = (slug: string): void => {
+  for(const link of document.querySelectorAll<HTMLElement>("[data-nav]")) {
+    link.classList.toggle("active", link.dataset.nav === slug)
+  }
 }

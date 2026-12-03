@@ -21,10 +21,22 @@ const RAW = Symbol("ruri.store.raw")
 
 const stores = new WeakMap<object, { proxy: object; signals: Map<PropertyKey, Signal<unknown>> }>()
 
-/** Properties whose value comes from an own getter or setter. */
+/**
+ * Properties whose value comes from a getter or setter.
+ *
+ * The descriptor is looked up the prototype chain too: a class getter
+ * (`class User { get displayName() { … } }`) lives on `User.prototype`, and
+ * treating it as plain data cached its value and stopped tracking what it reads.
+ */
 const isAccessor = (target: object, prop: PropertyKey): boolean => {
-  const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
-  return descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined)
+  for(let object: object | null = target; object !== null; object = Reflect.getPrototypeOf(object)) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(object, prop)
+    if(descriptor === undefined) {
+      continue
+    }
+    return descriptor.get !== undefined || descriptor.set !== undefined
+  }
+  return false
 }
 
 /**

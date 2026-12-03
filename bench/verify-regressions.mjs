@@ -136,6 +136,7 @@ for(const sha of commits) {
 
   const worktree = mkdtempSync(path.join(tmpdir(), "ruri-regression-"))
   let detected = false
+  let apiOnly = false
   let detail = ""
   try {
     run(["worktree", "add", "--detach", worktree, `${sha}^`])
@@ -150,15 +151,18 @@ for(const sha of commits) {
     const executed = tryRun("node", ["--test", ...files], worktree)
     const failed = new Set([...executed.out.matchAll(/^✖ (.+?) \(/gm)].map((match) => match[1]))
     const ownFailed = own.filter((entry) => failed.has(entry.name))
-    // A file that cannot even load on the parent tree counts as detected: the
-    // fix introduced the API the test needs, which is exactly what it proves.
-    const unloadable = own.filter((entry) => failed.has(entry.file))
-    detected = ownFailed.length > 0 || unloadable.length > 0
+    // A file that cannot even load on the parent tree proves *something* - the fix
+    // introduced an API the test imports - but it does not prove the test detects
+    // the bug. Reported separately (`apiOnly`) so a run cannot claim per-fix
+    // regression coverage it does not have.
+    const unloadableFiles = [...new Set(own.filter((entry) => failed.has(entry.file)).map((entry) => entry.file))]
+    detected = ownFailed.length > 0
     detail = ownFailed.length > 0
         ? `own test(s) failed: ${ownFailed.map((entry) => entry.name).join(", ")}`
-        : unloadable.length > 0
-            ? `own test file(s) cannot load on the parent tree: ${[...new Set(unloadable.map((entry) => entry.file))].join(", ")}`
+        : unloadableFiles.length > 0
+            ? `only an API check (test file cannot load on the parent tree): ${unloadableFiles.join(", ")}`
             : `own test(s) passed on the parent tree: ${own.map((entry) => entry.name).join(", ")}`
+    apiOnly = ownFailed.length === 0 && unloadableFiles.length > 0
   } finally {
     try {
       run(["worktree", "remove", "--force", worktree])
@@ -167,14 +171,20 @@ for(const sha of commits) {
       run(["worktree", "prune"])
     }
   }
-  results.push({ sha: sha.slice(0, 8), subject, detected, detail })
+  results.push({ sha: sha.slice(0, 8), subject, detected, apiOnly, detail })
   console.error(`${detected ? "✔" : "✖"} ${sha.slice(0, 8)} ${detail}`)
 }
 
 const missed = results.filter((result) => !result.detected)
+const apiOnlyResults = results.filter((result) => result.apiOnly)
 console.log(JSON.stringify({
   base: BASE.slice(0, 8),
   checked: results.length,
+  // Each fix's own test must FAIL on the parent tree.
+  regressions: results.length - apiOnlyResults.length,
+  // Proven only by "the test cannot load there": the API is new, the assertion
+  // was never evaluated against the buggy code.
+  apiOnly: apiOnlyResults.map((entry) => `${entry.sha} ${entry.subject}`),
   unverified: missed.map((entry) => `${entry.sha} ${entry.subject}`),
 }, null, 2))
 process.exit(missed.length === 0 ? 0 : 1)

@@ -1,7 +1,26 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { installDom, ShimElement, uninstallDom } from "./dom-shim.ts"
-import { collectStyles, css, resetStyles, withStyleFrame } from "../src/css.ts"
+import { collectStyles, css } from "../src/css.ts"
+import * as cssModule from "../src/css.ts"
+
+/** Clears the server registry (absent on the parent tree: process-wide then). */
+const resetStyles = (): void => {
+  (cssModule as { resetStyles?: () => void }).resetStyles?.()
+}
+
+/**
+ * Runs `fn` inside a style frame.
+ *
+ * Reached through the module namespace: the file has to load on the parent tree,
+ * where `withStyleFrame` does not exist, so the assertions below are what prove
+ * the fix. Without the frame the registry is process-wide - exactly the broken
+ * behaviour these tests describe.
+ */
+const withStyleFrame = <T>(fn: () => T | Promise<T>): T | Promise<T> => {
+  const frame = (cssModule as { withStyleFrame?: <U>(fn2: () => U | Promise<U>) => U | Promise<U> }).withStyleFrame
+  return frame === undefined ? fn() : frame(fn)
+}
 
 test("server mode collects rules for serialization", () => {
   let styles = ""

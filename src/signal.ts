@@ -373,6 +373,30 @@ export const batch = <T>(fn: () => T): T => {
  * notifications caused *by* the drain (a derived write) join the queue instead
  * of running eagerly; the loop picks them up in the same round.
  */
+/** Whether a computed subscriber is still waiting (derived values to recompute). */
+const hasComputedPending = (): boolean => {
+  for(const subscriber of pendingSubscribers) {
+    if(computedSubscribers.has(subscriber)) {
+      return true
+    }
+  }
+  return false
+}
+
+/** Removes and returns the pending subscribers matching `predicate`. */
+const takePending = (predicate: (subscriber: Subscriber) => boolean): Array<Subscriber> => {
+  const taken: Array<Subscriber> = []
+  for(const subscriber of pendingSubscribers) {
+    if(predicate(subscriber)) {
+      taken.push(subscriber)
+    }
+  }
+  for(const subscriber of taken) {
+    pendingSubscribers.delete(subscriber)
+  }
+  return taken
+}
+
 const drainPendingSubscribers = (): void => {
   if(pendingSubscribers.size === 0) {
     return
@@ -381,24 +405,26 @@ const drainPendingSubscribers = (): void => {
   // One run per subscriber per batch, however many of its deps fired.
   const notifiedInBatch = new Set<Subscriber>()
   try {
-    while(pendingSubscribers.size > 0) {
-      const pending = [...pendingSubscribers]
-      pendingSubscribers.clear()
-
-      // Recomputed derived values first: the write they perform must be visible
-      // to every effect drained in this round.
-      for(const subscriber of pending) {
-        if(computedSubscribers.has(subscriber)) {
-          notify(subscriber)
-          notifiedInBatch.add(subscriber)
-        }
+    // Phase 1: settle the derived graph.
+    //
+    // Computed subscribers must be drained to a *fixed point* before any effect
+    // runs. Recomputing `doubled` queues `total` (its own computed subscriber),
+    // and an effect that read `source` + `total` would otherwise observe
+    // `doubled`'s new value next to `total`'s old one - then be skipped later
+    // because it already ran in this batch.
+    while(hasComputedPending()) {
+      for(const subscriber of takePending(computedSubscribers.has.bind(computedSubscribers))) {
+        notifiedInBatch.add(subscriber)
+        notify(subscriber)
       }
+    }
 
-      // An effect that reads two changed signals was queued twice. A batch is
-      // one update round, so it runs once: the second notification would observe
-      // exactly the same state.
-      for(const subscriber of pending) {
-        if(computedSubscribers.has(subscriber) || notifiedInBatch.has(subscriber)) {
+    // Phase 2: one run per effect. An effect that reads two changed signals was
+    // queued twice; a batch is one update round, so the second notification
+    // would observe exactly the same state.
+    while(pendingSubscribers.size > 0) {
+      for(const subscriber of takePending((entry) => !computedSubscribers.has(entry))) {
+        if(notifiedInBatch.has(subscriber)) {
           continue
         }
         notifiedInBatch.add(subscriber)

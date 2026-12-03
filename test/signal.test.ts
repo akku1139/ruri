@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { Signal, batch, createEffect, derived, effect, memo, onCleanup, setSubscriberErrorHandler, untrack } from "../src/signal.ts"
+import { Signal, batch, createEffect, derived, effect, memo, onCleanup, untrack } from "../src/signal.ts"
+import * as signalModule from "../src/signal.ts"
 import { tags } from "../src/tags.ts"
 
 test("Signal notifies subscribers on value change", () => {
@@ -330,10 +331,20 @@ test("batch with a single pending subscriber flushes correctly", () => {
 
 // --- exception safety -------------------------------------------------------
 
+/**
+ * Installs a collector for subscriber errors.
+ *
+ * Reached through the module namespace on purpose: the file has to load on the
+ * parent tree, where `setSubscriberErrorHandler` does not exist, so that the
+ * *assertions* below are what prove the fix rather than a module-resolution
+ * failure. When the hook is missing the errors are unobservable and the tests
+ * fail on their own expectations.
+ */
 const captureSubscriberErrors = (): { errors: Array<unknown>, restore: () => void } => {
   const errors: Array<unknown> = []
-  setSubscriberErrorHandler((error) => errors.push(error))
-  return { errors, restore: () => setSubscriberErrorHandler(null) }
+  const install = (signalModule as { setSubscriberErrorHandler?: (handler: ((error: unknown) => void) | null) => void }).setSubscriberErrorHandler
+  install?.((error) => errors.push(error))
+  return { errors, restore: () => install?.(null) }
 }
 
 test("a throwing re-run still swaps its dependencies", () => {

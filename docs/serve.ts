@@ -27,7 +27,7 @@ const readPage = async (slug: string) => {
 const app = createApp()
 
 // framework bundle for playgrounds
-app.static(new URL("../../dist/", import.meta.url), { prefix: "/ruri" })
+app.static(new URL("../dist/", import.meta.url), { prefix: "/ruri" })
 
 // assets straight from the source tree (editable without rebuild)
 app.get("/client.js", async () => {
@@ -79,6 +79,8 @@ app.get("/:slug", async (context) => {
   return htmlPage(normalizePageSlug(raw))
 })
 
-app.listen(4173, () => {
-  console.log("docs dev server → http://localhost:4173/")
+const port = Number(process.env.PORT ?? 4173)
+
+app.listen(port, () => {
+  console.log(`docs dev server → http://localhost:${port}/`)
 })

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks"
 import { styleObjectToString } from "./utils/style.ts"
 
 /**
@@ -6,12 +7,22 @@ import { styleObjectToString } from "./utils/style.ts"
  * A module-level Map is only correct for the *browser*, where the document owns
  * one stylesheet for its lifetime. On the server this map is process-wide, so
  * every request inherited the rules of every earlier one - {@link collectStyles}
- * would return a growing set (and leak data between requests). Server rules
- * therefore live in a per-render frame that {@link withStyleFrame} swaps in and
- * restores.
+ * would return a growing set (and leak data between requests).
+ *
+ * Per-render frames therefore live in an {@link AsyncLocalStorage}: a frame is
+ * overlaid for the duration of one render *and its awaits*, so two requests
+ * rendering concurrently cannot observe each other's rules. (Swapping a shared
+ * variable only works while renders are strictly sequential - overlapping ones
+ * interleaved their writes.)
  */
-let registry = new Map<string, string>()
+const frames = new AsyncLocalStorage<Map<string, string>>()
+
+/** Rules outside any frame (server code that never entered one). */
+const rootRegistry = new Map<string, string>()
 const injected = new Set<string>()
+
+/** The registry the current async context writes to. */
+const registry = (): Map<string, string> => frames.getStore() ?? rootRegistry
 
 const hashString = (input: string): string => {
   let hash = 0x811c9dc5
@@ -50,13 +61,13 @@ export const css = (style: Record<string, string | number>, options?: CssOptions
       : `.${className}{${body}}`
 
   if(typeof document === "undefined") {
-    registry.set(className, rule)
+    registry().set(className, rule)
     return className
   }
 
   // Client, including hydration: the SSR sheet already holds the rules the
   // server produced, and anything new must be injected or its class is dead.
-  if(!injected.has(className)) {
+  if(!hasInjectedRule(className)) {
     injected.add(className)
     ensureStyleElement().append(rule)
   }
@@ -75,55 +86,66 @@ export const css = (style: Record<string, string | number>, options?: CssOptions
  * })
  * ```
  *
- * Accepts an async `fn`: the frame stays active until it settles, so a renderer
- * that awaits (streaming, data loading) still collects its own rules.
+ * The frame travels with the async context, so overlapping requests each write
+ * to their own registry. Accepts an async `fn`: the frame stays active until the
+ * promise settles.
  */
-export const withStyleFrame = <T>(fn: () => T | Promise<T>): T | Promise<T> => {
-  const previous = registry
-  registry = new Map()
-  const restore = (): void => {
-    registry = previous
-  }
-  let result: T | Promise<T>
-  try {
-    result = fn()
-  } catch(error) {
-    restore()
-    throw error
-  }
-  if(result instanceof Promise) {
-    return result.then(
-      (value) => {
-        restore()
-        return value
-      },
-      (cause) => {
-        restore()
-        throw cause
-      },
-    )
-  }
-  restore()
-  return result
-}
+export const withStyleFrame = <T>(fn: () => T | Promise<T>): T | Promise<T> =>
+  frames.run(new Map(), fn)
 
-/** All rules registered on the server, ready to embed in a `<style>` element. */
-export const collectStyles = (): string => [...registry.values()].join("\n")
+/** All rules registered by the current render, ready to embed in a `<style>`. */
+export const collectStyles = (): string => [...registry().values()].join("\n")
 
 /**
- * Clears the server style registry. Only needed when a request handler cannot use
- * {@link withStyleFrame} - prefer the frame, it restores the previous registry
- * even if rendering throws.
+ * Clears the current render's style registry. Prefer {@link withStyleFrame},
+ * which scopes the registry for you.
  */
 export const resetStyles = (): void => {
-  registry = new Map()
+  registry().clear()
 }
 
-const ensureStyleElement = (): HTMLElement => {
+/**
+ * Whether a rule for `className` is already in the document.
+ *
+ * The `injected` set starts empty on every page load, but the `<style data-ruri>`
+ * element shipped in the HTML already holds the server's rules: without this
+ * check, hydrating the same component appended each of them a second time.
+ */
+const hasInjectedRule = (className: string): boolean => {
+  if(injected.has(className)) {
+    return true
+  }
+  if(typeof document === "undefined") {
+    return false
+  }
+  const sheet = ensureExistingStyleElement()
+  if(sheet === null) {
+    return false
+  }
+  const marker = `.${className}{`
+  for(const node of sheet.childNodes) {
+    if((node as { data?: string }).data?.includes(marker) === true) {
+      injected.add(className)
+      return true
+    }
+  }
+  return false
+}
+
+/** The existing `<style data-ruri>` element, without creating one. */
+const ensureExistingStyleElement = (): HTMLElement | null => {
   for(const node of document.head.childNodes) {
     if(node.nodeType === 1 && (node as HTMLElement).getAttribute("data-ruri") === "styles") {
       return node as HTMLElement
     }
+  }
+  return null
+}
+
+const ensureStyleElement = (): HTMLElement => {
+  const existing = ensureExistingStyleElement()
+  if(existing !== null) {
+    return existing
   }
   const element = document.createElement("style")
   element.setAttribute("data-ruri", "styles")
