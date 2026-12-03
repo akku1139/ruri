@@ -1,6 +1,10 @@
-// Client runtime for the docs: SPA navigation over per-page JSON chunks with
-// hover prefetching, plus live ruri playgrounds.
-import { unmount } from "ruri"
+// Client runtime for the docs.
+//
+// Navigation is the framework's own router (history mode): one route per page,
+// the page body is upgraded from its JSON chunk. Everything else here is
+// docs-specific (table of contents, playgrounds, mobile drawer).
+import { createRouter, unmount } from "ruri"
+import { PAGES, pagePath, slugFromPath } from "../pages.ts"
 import type { PageDataJson } from "../types.ts"
 
 const CONTENT_ID = "content"
@@ -8,13 +12,6 @@ const TOC_ID = "toc"
 
 const slugify = (heading: string) =>
     heading.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
-
-const slugFromUrl = (url: string) => {
-  const pathname = new URL(url, location.href).pathname
-  const withoutFile = pathname.replace(/\/index\.html$/, "/").replace(/\.html$/, "")
-  const slug = withoutFile.replace(/^\//, "")
-  return slug === "" ? "index" : slug
-}
 
 // --- page chunks ------------------------------------------------------------
 
@@ -61,20 +58,24 @@ const tocLink = (heading: string) => {
   return link
 }
 
-/** Slug of the page currently in the DOM. */
-let currentSlug: string | null = null
-/** Monotonic id of the newest navigation; older responses are discarded. */
-let navigationGeneration = 0
+/**
+ * Applies a page chunk to the pre-rendered shell.
+ *
+ * The shell already holds the body of the page it was rendered for, so the
+ * first navigation to *that* page renders nothing; every other page replaces
+ * the body with its chunk.
+ */
+let renderedSlug: string | null = null
 
 const applyPage = (page: PageDataJson) => {
   const content = document.getElementById(CONTENT_ID)
   if(!content) {
     return
   }
-  currentSlug = page.slug
+  renderedSlug = page.slug
+
   // innerHTML drops the old page's DOM without unmounting it, so ruri's signal
-  // subscriptions (playgrounds, reactive demos) would stay alive. Tear the
-  // subtree down first.
+  // subscriptions (playgrounds, reactive demos) would stay alive.
   unmount(content)
   content.innerHTML = page.contentHtml
 
@@ -88,36 +89,58 @@ const applyPage = (page: PageDataJson) => {
     link.classList.toggle("active", link.dataset.nav === page.slug)
   }
 
-  annotatePageLinks(content)
   loadPlaygrounds(document)
   window.scrollTo?.({ top: 0 })
 }
 
-const navigate = async (slug: string, { push = true }: { push?: boolean } = {}) => {
-  // Clicking the page you are already on must not rebuild it (and must not push
-  // a duplicate history entry).
-  if(slug === currentSlug) {
-    return
+/**
+ * Builds the `<main>` content for a page slug.
+ *
+ * The shell already holds the body of the page it was pre-rendered for, so the
+ * first navigation to *that* page is a no-op; every other page replaces the
+ * content with its chunk.
+ */
+const pageView = (slug: string): Node => {
+  if(slug === renderedSlug) {
+    // Adopt the pre-rendered content: hand the existing element back to the
+    // router so it does not recreate (and re-fetch) it.
+    return document.getElementById(CONTENT_ID) ?? document.createComment("ruri:docs:missing")
   }
-  // Only the newest navigation may render: two quick clicks would otherwise be
-  // applied in completion order, showing an older page over a newer one.
-  const generation = ++navigationGeneration
-  try {
-    const page = await fetchChunk(slug)
-    if(generation !== navigationGeneration) {
-      return
-    }
-    applyPage(page)
-    if(push) {
-      history.pushState({}, "", slug === "index" ? "index.html" : `${slug}.html`)
-    }
-  } catch {
-    location.assign(slug === "index" ? "index.html" : `${slug}.html`)
-  }
+  const element = document.createElement("div")
+  element.className = "content"
+  element.id = CONTENT_ID
+  void fetchChunk(slug)
+      .then((page) => {
+        if(element.isConnected) {
+          applyPage(page)
+        }
+      })
+      .catch(() => {
+        location.assign(pagePath(slug))
+      })
+  return element
 }
 
-// --- link wiring ------------------------------------------------------------
+// --- router -----------------------------------------------------------------
 
+// Every page has a route. `pagePath` keeps the `.html` file names so the site
+// works on any static host, including direct links and reloads.
+const routes: Record<string, (context: { path: string }) => Node> = {}
+for(const page of PAGES) {
+  routes[`/${page.slug}`] = () => pageView(page.slug)
+  routes[`/${pagePath(page.slug)}`] = () => pageView(page.slug)
+}
+
+const router = createRouter(routes)
+
+export { router }
+
+// --- page links -------------------------------------------------------------
+
+/**
+ * Marks every in-site page link with `data-page` so hover/focus can prefetch and
+ * the drawer can close on navigation. The router intercepts the clicks itself.
+ */
 const annotatePageLinks = (root: ParentNode) => {
   for(const link of root.querySelectorAll<HTMLAnchorElement>("a[href]")) {
     if(link.dataset.page) {
@@ -128,30 +151,13 @@ const annotatePageLinks = (root: ParentNode) => {
       continue
     }
     if(link.origin === location.origin || href.startsWith("/")) {
-      link.dataset.page = slugFromUrl(href)
+      link.dataset.page = slugFromPath(new URL(href, location.href).pathname)
     }
   }
 }
 
-document.addEventListener("click", (event) => {
-  // Treat missing button as primary click (happy-dom often omits button).
-  if(event.defaultPrevented || (event.button !== undefined && event.button !== 0)
-      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-    return
-  }
-  const target = event.target
-  if(!(target instanceof Element)) {
-    return
-  }
-  const link = target.closest("a")
-  if(!(link instanceof HTMLAnchorElement) || !link.dataset.page || (link.getAttribute("href") ?? "").startsWith("#")) {
-    return
-  }
-  event.preventDefault()
-  void navigate(link.dataset.page)
-})
-
-// Hover / keyboard focus prefetching.
+// Hover / keyboard focus prefetching. Capture phase: the router may otherwise
+// stop the event before it reaches a bubble listener.
 document.addEventListener("pointerenter", (event) => {
   const target = event.target
   const link = target instanceof Element ? target.closest("a[data-page]") : null
@@ -167,10 +173,6 @@ document.addEventListener("focusin", (event) => {
     prefetchPage(link.dataset.page)
   }
 }, { capture: true })
-
-window.addEventListener("popstate", () => {
-  void navigate(slugFromUrl(location.href), { push: false })
-})
 
 // --- playgrounds ------------------------------------------------------------
 
@@ -245,14 +247,12 @@ document.addEventListener("click", (event) => {
 
 // --- boot -------------------------------------------------------------------
 
-// The pre-rendered document is already showing this page: navigating to it must
-// not rebuild it.
-currentSlug = slugFromUrl(location.href)
+// The shell is already rendered for the current URL: mount so link clicks and
+// back/forward navigate, but do not re-apply the page that is on screen.
+renderedSlug = slugFromPath(location.pathname)
+const slot = document.getElementById("content-slot")
+if(slot) {
+  router.mount(slot)
+}
 annotatePageLinks(document)
 loadPlaygrounds(document)
-
-// Full pages are pre-rendered (works without JS). Only fetch when the slot is
-// empty (e.g. a partial shell) so SPA navigations still work.
-if(document.getElementById(CONTENT_ID)?.childElementCount === 0) {
-  void navigate(slugFromUrl(location.href), { push: false })
-}

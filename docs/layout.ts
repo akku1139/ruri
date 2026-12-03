@@ -78,7 +78,10 @@ const documentHtml = (
         div({ class: "layout" },
           sidebar(activeSlug),
           main({ class: "main" },
-            div({ class: "content", id: "content" }, new ServerRaw(contentHtml)),
+            // Router mount point: the client swaps this subtree per page.
+            div({ id: "content-slot" },
+              div({ class: "content", id: "content" }, new ServerRaw(contentHtml)),
+            ),
             toc(headings),
           ),
         ),

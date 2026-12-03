@@ -76,7 +76,6 @@ check(
 )
 
 const chunkFetches = () => fetchedPaths.filter((path) => path.startsWith("chunks/"))
-console.error("fetched at boot:", JSON.stringify(fetchedPaths))
 check(
   "boot does not fetch page chunks when content is inlined",
   chunkFetches().length === 0,
