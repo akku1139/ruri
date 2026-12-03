@@ -158,6 +158,14 @@ export const subscribeReconciliation = <T>(anchor: Comment, controller: EachCont
   controller.items.subscribe(onChange)
   registerCleanup(anchor, () => {
     controller.items.unsubscribe(onChange)
+    // Every row owns an effect that subscribes to whatever signals its render
+    // function reads. Tearing the list down must dispose them, or the row
+    // closures, their item objects and those signals stay alive after the DOM
+    // is gone.
+    for(const row of controller.rows) {
+      row.dispose()
+    }
+    controller.rows = []
   })
 }
 

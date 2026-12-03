@@ -260,3 +260,44 @@ test("large list: updating one item affects only that row", () => {
 
   assert.equal(rerenderedCount, 1, "only one item should have re-rendered")
 })
+
+test("unmount disposes the row effects", () => {
+  // A row effect subscribes to whatever its render function reads. After the
+  // list is torn down those subscriptions must be gone, or the row closure
+  // keeps the item and the signals alive forever.
+  const items = new Signal<readonly string[]>(["a"])
+  const trigger = new Signal(0)
+  let renders = 0
+  const list = tags.ul({}, each(items, (item: string) => {
+    renders++
+    void trigger.value
+    return tags.li({}, item) as never
+  }))
+  const container = document.createElement("div")
+  container.append(list)
+  assert.equal(renders, 1)
+
+  unmount(container)
+  trigger.value = 1
+  assert.equal(renders, 1, "a disposed row must not re-render")
+})
+
+test("removed rows dispose their effects", () => {
+  const items = new Signal<readonly string[]>(["a", "b"])
+  const trigger = new Signal(0)
+  const byItem = new Map<string, number>()
+  const list = tags.ul({}, each(items, (item: string) => {
+    byItem.set(item, (byItem.get(item) ?? 0) + 1)
+    void trigger.value
+    return tags.li({}, item) as never
+  }))
+  const container = document.createElement("div")
+  container.append(list)
+  assert.deepEqual([...byItem], [["a", 1], ["b", 1]])
+
+  items.value = ["a"]
+  trigger.value = 1
+  // "b" was removed, so its effect must be disposed: only "a" re-renders.
+  assert.equal(byItem.get("a"), 2)
+  assert.equal(byItem.get("b"), 1, "a removed row must not re-render")
+})
