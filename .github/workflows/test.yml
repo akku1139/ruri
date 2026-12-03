@@ -33,7 +33,11 @@ jobs:
       matrix:
         type: [basic]
     steps:
+      # Full history: bench/verify-regressions.mjs checks each fix commit out of
+      # its parent to prove the fix's tests fail without it.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -42,6 +46,12 @@ jobs:
           node-version: 23.x
           cache: pnpm
       - run: pnpm install
+      - name: Regression tests must fail without their fix
+        env:
+          # Pinned on purpose: a moving ref would make the range empty after a
+          # push, i.e. report success without checking anything.
+          BASE_REF: 71af4b839cff17fb1c3113ce1bbf6923eaf7fe6b
+        run: node bench/verify-regressions.mjs
       - run: pnpm run test:${{ matrix.type }}
       - run: pnpm run test:${{ matrix.type }} --trace-warnings
         if: ${{ failure() }}
