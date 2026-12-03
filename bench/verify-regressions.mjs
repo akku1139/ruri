@@ -68,7 +68,13 @@ for(const sha of commits) {
       detail = `${failed} failing test(s)`
     }
   } finally {
-    rmSync(worktree, { recursive: true, force: true })
+    // Remove the git metadata too, or every run leaves a prunable worktree.
+    try {
+      git(["worktree", "remove", "--force", worktree], ROOT)
+    } catch {
+      rmSync(worktree, { recursive: true, force: true })
+      git(["worktree", "prune"], ROOT)
+    }
   }
   results.push({ sha: sha.slice(0, 8), subject, detected, detail })
   console.error(`${detected ? "✔" : "✖"} ${sha.slice(0, 8)} ${detail} — ${subject}`)
