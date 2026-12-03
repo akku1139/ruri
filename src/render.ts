@@ -517,9 +517,33 @@ const firstMeaningfulElement = (container: ParentNode): Element | null => {
   return null
 }
 
+/**
+ * Re-renders `component` from scratch after a failed hydration.
+ *
+ * The component is built *before* the container is touched: if it throws again
+ * (hydration failed because the component is broken, not because the DOM
+ * mismatched), the server-rendered DOM is still on screen. Wiping first left the
+ * user with an empty page and the error only in the console.
+ */
+/**
+ * Re-renders `component` from scratch after a failed hydration.
+ *
+ * The component is built *before* the container is touched: if it throws again
+ * (hydration failed because the component is broken, not because the DOM
+ * mismatched), the server-rendered DOM stays on screen instead of an empty page.
+ * That second failure is reported, never thrown - it would surface from
+ * `hydrate()`, which is not where rendering errors belong.
+ */
 const fallbackRender = (container: ParentNode, component: () => Node): void => {
+  let view: Node
+  try {
+    view = component()
+  } catch(error) {
+    console.error("[ruri] the component failed again while re-rendering", error)
+    return
+  }
   unmount(container)
-  render(container, component())
+  render(container, view)
 }
 
 /**

@@ -357,3 +357,24 @@ test("hydrate partitions rows the way the browser parses them", () => {
     assert.equal(text, parseHtml(ssrHtml).childNodes[0]!.textContent, `${name}: the adopted DOM matches the SSR markup`)
   }
 })
+
+test("a component that throws does not leave an empty page", () => {
+  // The fallback used to unmount the container *before* re-running the component:
+  // when the component itself is broken (not the DOM), the user was left with
+  // nothing on screen and the error only in the console.
+  installDom()
+  const container = document.createElement("div")
+  container.append(tags.p({}, "server content") as unknown as Node)
+
+  const originalError = console.error
+  console.error = () => {}
+  try {
+    hydrate(container, (): HTMLElement => {
+      throw new Error("component boom")
+    })
+  } finally {
+    console.error = originalError
+  }
+
+  assert.equal(container.textContent, "server content", "the server-rendered page must stay on screen")
+})
