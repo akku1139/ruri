@@ -53,12 +53,22 @@ const preRenderedSlug = slugFromPath(location.pathname)
 
 // Every page has a route. `pagePath` keeps the `.html` file names so the site
 // works on any static host, including direct links and reloads.
+/**
+ * One route per page, under every URL spelling a static host may serve it as.
+ *
+ * `slugFromPath` collapses `/`, `/index.html`, `/lists.html` and `/lists/` to a
+ * slug; the route table mirrors that so no entry URL can miss (a miss replaces
+ * the pre-rendered page with "no route matched", i.e. the page disappears).
+ */
 const routes: Record<string, (context: { path: string }) => Node> = {}
 for(const page of PAGES) {
   const route = (): Node => routeView(page.slug, slot ?? document.body, preRenderedSlug, loadPlaygrounds)
-  routes[`/${page.slug}`] = route
-  routes[`/${pagePath(page.slug)}`] = route
+  const path = pagePath(page.slug)
+  for(const spelling of [`/${page.slug}`, `/${path}`, `/${page.slug}/`]) {
+    routes[spelling] = route
+  }
 }
+routes["/"] = routes["/index"]!
 
 const router = createRouter(routes)
 export { router }

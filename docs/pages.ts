@@ -19,11 +19,17 @@ export const PAGES: Array<DocPage> = [
 export const pagePath = (slug: string): string =>
   slug === "index" ? "index.html" : `${slug}.html`
 
-/** Slug of the page a location path points at. */
+/**
+ * Slug of the page a location path points at.
+ *
+ * Normalizes every form a static host serves the same page under - `/`,
+ * `/index.html`, `/lists.html`, `/lists/` - so the router can be keyed on the
+ * slug instead of guessing at URL spellings.
+ */
 export const slugFromPath = (pathname: string): string => {
   const withoutFile = pathname
       .replace(/\/index\.html$/, "/")
       .replace(/\.html$/, "")
-  const slug = withoutFile.replace(/^\//, "")
+  const slug = withoutFile.replace(/^\//, "").replace(/\/$/, "")
   return slug === "" ? "index" : slug
 }
