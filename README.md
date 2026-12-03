@@ -110,12 +110,21 @@ div({ class: [card, wide] }, ...)
 ```
 
 In the browser rules are injected once into a `<style data-ruri>` element.
-On the server, embed the collected rules after rendering:
+On the server the registry is *per render* — wrap the render in `withStyleFrame`
+so one request's rules cannot leak into the next:
 
 ```js
-import { collectStyles } from "ruri/server"
+import { renderToString } from "ruri/server"
+import { collectStyles, withStyleFrame } from "ruri"
 
-const page = `<html><head><style>${collectStyles()}</style></head>${body}</html>`
+let styles = ""
+const body = await withStyleFrame(async () => {
+  const markup = renderToString(App())
+  styles = collectStyles() // rules defined by *this* render
+  return markup
+})
+
+const page = `<html><head><style>${styles}</style></head>${body}</html>`
 ```
 
 ### Reactive attributes and children
@@ -183,6 +192,11 @@ hydrate(document.getElementById("app"), App)
 ```
 
 Hydration replays the component against the server-rendered DOM: matching nodes are adopted in place, event handlers are attached and signals are bound to the existing text nodes and attributes (reactive text slots are marked with comments during SSR). State can be passed through an inline `application/json` script tag (see the examples). Any mismatch falls back to a full client-side render.
+
+`renderToStream` emits the opening tag of every element before its children, and
+`app.static()` serves the request body with backpressure. Request bodies are
+capped at 1 MiB by default (`createApp({ bodyLimit })`) and answered with 413,
+415 or 400 for oversized, non-JSON or malformed payloads instead of 500.
 
 ### Server functions (rpc)
 
