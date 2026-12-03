@@ -37,6 +37,16 @@ interface CompiledRoute {
   handler: (context: RouteContext) => Node
 }
 
+/**
+ * Path part of a location, without query or fragment. The router matches
+ * routes, not query strings: `/page?tab=a` and `/page?tab=b` are one route.
+ */
+const stripQuery = (pathname: string): string => {
+  const end = pathname.search(/[?#]/)
+  const pathOnly = end < 0 ? pathname : pathname.slice(0, end)
+  return pathOnly === "" ? "/" : pathOnly
+}
+
 /** Escapes regex metacharacters so a literal path segment stays literal. */
 const escapeRegExp = (segment: string): string => segment.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
@@ -78,14 +88,24 @@ const buildRoutes = (routes: Record<string, RouteHandler>): Array<CompiledRoute>
 export const createRouter = (routes: Record<string, RouteHandler>, options: RouterOptions = {}): Router => {
   const compiledRoutes = buildRoutes(routes)
   const mode = options.mode ?? "history"
+  /** Path last rendered into the container; also the hash-mode fallback. */
+  let lastRenderedPath: string | null = null
 
   const currentPath = (): string => {
     if(mode === "hash") {
       // Tolerate plain objects in tests/sandboxes that store the raw value.
-      const hash = location.hash ?? ""
-      return (hash.startsWith("#") ? hash.slice(1) : hash) || "/"
+      const raw = location.hash ?? ""
+      const hash = raw.startsWith("#") ? raw.slice(1) : raw
+      // Only "#/path" is a route. A plain fragment identifier ("#details", the
+      // normal in-page anchor) is not: treating it as a route made the router
+      // replace the whole view with "no route matched".
+      if(hash.startsWith("/")) {
+        // The hash carries a full location: only its path is the route.
+        return stripQuery(hash)
+      }
+      return lastRenderedPath ?? "/"
     }
-    return location.pathname
+    return stripQuery(location.pathname)
   }
 
   const path = new Signal(currentPath())
@@ -106,15 +126,26 @@ export const createRouter = (routes: Record<string, RouteHandler>, options: Rout
 
   let container: ParentNode | null = null
 
-  let lastRenderedPath: string | null = null
-
+  /**
+   * Renders the route for the current path.
+   *
+   * Skips the work when the resolved path is unchanged: the same pathname with a
+   * different query (or a repeated navigate) would otherwise tear down and
+   * rebuild the whole view for nothing.
+   */
   const renderCurrent = (): void => {
     if(!container) {
       return
     }
-    path.value = currentPath()
-    lastRenderedPath = path.value
-    const view = resolve(path.value)
+    const next = currentPath()
+    if(next === lastRenderedPath && container.childNodes.length > 0) {
+      // Still publish the signal (query-only navigations) without rebuilding.
+      path.value = next
+      return
+    }
+    path.value = next
+    lastRenderedPath = next
+    const view = resolve(next)
     runCleanupsFor(container as unknown as object)
     container.replaceChildren(view)
   }
