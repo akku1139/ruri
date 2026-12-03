@@ -58,9 +58,14 @@ export interface SignalLike<T> {
   unsubscribe(subscriber: () => void): boolean
 }
 
-/** Allow each attribute value to be passed as a reactive {@link Signal} or `null` (removes the attribute). */
+/**
+ * Allow each attribute value to be passed as a reactive {@link Signal} or `null`
+ * (removes the attribute). A signal that can *become* null is accepted too:
+ * `peek()` returning null removes the attribute, which is how a binding is
+ * cleared (`checked.value = null`, `disabled.value = false`, …).
+ */
 type Reactive<T extends object> = {
-  [K in keyof T]?: Required<T>[K] | SignalLike<Required<T>[K]> | null
+  [K in keyof T]?: Required<T>[K] | SignalLike<Required<T>[K] | null> | null
 }
 
 type EventHandlers = GeneratedGlobalEventHandlers & {

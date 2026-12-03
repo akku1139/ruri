@@ -149,3 +149,45 @@ test("unmount runs cleanups so signal subscriptions are released", () => {
 
   assert.equal(shim.textContent, "")
 })
+
+test("reactive checked mirrors the DOM property when toggled off and on", () => {
+  const checked = new Signal<boolean>(true)
+  const input = asShim(tags.input({ type: "checkbox", checked }))
+  assert.equal(input.checked, true)
+  assert.equal(input.getAttribute("checked"), "")
+
+  checked.value = false
+  assert.equal(input.checked, false, "the live property must follow the signal")
+  assert.equal(input.getAttribute("checked"), null, "the attribute must follow the property")
+
+  checked.value = true
+  assert.equal(input.checked, true)
+  assert.equal(input.getAttribute("checked"), "")
+})
+
+test("reactive checked accepts null as unchecked", () => {
+  const checked = new Signal<boolean | null>(true)
+  const input = asShim(tags.input({ type: "checkbox", checked }))
+  checked.value = null
+  assert.equal(input.checked, false)
+  assert.equal(input.getAttribute("checked"), null)
+})
+
+test("reactive value clears the DOM property on null", () => {
+  const value = new Signal<string | null>("typed")
+  const input = asShim(tags.input({ value }))
+  assert.equal(input.value, "typed")
+
+  value.value = null
+  assert.equal(input.value, "", "null must reset the live value, not leave it stale")
+
+  value.value = "again"
+  assert.equal(input.value, "again")
+})
+
+test("reactive value coerces numbers to their string form", () => {
+  const value = new Signal<number>(1)
+  const input = asShim(tags.input({ value }))
+  value.value = 42
+  assert.equal(input.value, "42")
+})

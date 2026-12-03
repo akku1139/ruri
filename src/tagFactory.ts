@@ -110,16 +110,30 @@ export const applyAttribute = (element: AnyElement, name: string, value: unknown
     markBound(element)
     return
   }
-  if(value === null || value === undefined || value === false) {
-    element.removeAttribute(name)
-    return
-  }
+  // Live DOM properties mirror form state, which no attribute reflects: reset
+  // them *before* the generic removal branch, or `checked = false` / `value =
+  // null` would drop the attribute and leave the property stale.
   if(name === "value" && "value" in element) {
-    (element as HTMLInputElement).value = stringifyChild(value)
+    (element as HTMLInputElement).value = value === null || value === undefined
+        ? ""
+        : stringifyChild(value)
     return
   }
   if(name === "checked" && "checked" in element) {
-    (element as HTMLInputElement).checked = value !== "false"
+    const checked = value === null || value === undefined
+        ? false
+        : value !== false && value !== "false"
+    ;(element as HTMLInputElement).checked = checked
+    // Keep the attribute in step so SSR and the client agree on the markup.
+    if(checked) {
+      element.setAttribute("checked", "")
+    } else {
+      element.removeAttribute("checked")
+    }
+    return
+  }
+  if(value === null || value === undefined || value === false) {
+    element.removeAttribute(name)
     return
   }
   if(value === true) {
