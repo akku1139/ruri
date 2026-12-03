@@ -136,7 +136,7 @@ export class ShimStyleDeclaration {
 
 export class ShimElement {
   [key: string]: unknown
-  readonly nodeType = 1
+  nodeType: number = 1
   namespaceURI: string | null
   tagName: string
   attributes: Map<string, string>
@@ -233,7 +233,7 @@ export class ShimElement {
         this.insertBefore(child, reference)
       }
       node.childNodes = []
-      return children[0] ?? node
+      return children[0] ?? (node as unknown as ShimNode)
     }
     const currentIndex = this.childNodes.indexOf(node)
     if(currentIndex >= 0) {
@@ -340,9 +340,14 @@ export class ShimDocument {
   }
 }
 
+/**
+ * A real DocumentFragment is node type 11 and is *not* an element: code that
+ * special-cases fragments (row ranges, portal cleanup) must see the difference.
+ */
 export class ShimDocumentFragment extends ShimElement {
   constructor() {
     super("#document-fragment")
+    this.nodeType = 11
   }
 }
 

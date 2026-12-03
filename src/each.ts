@@ -1,6 +1,6 @@
 import { hydrationState } from "./internal/hydrationState.ts"
 import { Signal, createEffect, type ReactiveHandle } from "./signal.ts"
-import { ServerFragment } from "./server/element.ts"
+import { ServerFragment, ServerRaw } from "./server/element.ts"
 import type { Child } from "./types.ts"
 import { registerCleanup, runCleanupsFor } from "./utils/cleanup.ts"
 import { hasBoundSubtree, takeBoundGeneration } from "./tagFactory.ts"
@@ -24,6 +24,13 @@ export interface EachController<T> {
 
 interface Row<T> {
   readonly key: unknown
+  /**
+   * The row's real DOM nodes, in order. Usually one element, but a render that
+   * returns a fragment (or an array) contributes several siblings - those must
+   * be tracked as a range or the DOM can no longer be replaced/removed.
+   */
+  nodes: Array<Node>
+  /** First node of {@link nodes} (used by the fast paths). */
   node: Node
   readonly index: Signal<number>
   /**
@@ -34,6 +41,16 @@ interface Row<T> {
   /** Apply a new item / index; no-ops when both are unchanged. */
   update(item: T, index: number): void
   dispose(): void
+}
+
+/** Last node of a row range (the anchor for "insert after this row"). */
+const lastNodeOf = (row: Row<any>): Node => row.nodes[row.nodes.length - 1]!
+
+/** Removes every node of `row` from its parent. */
+const removeRow = (row: Row<any>): void => {
+  for(const node of row.nodes) {
+    node.parentNode?.removeChild(node)
+  }
 }
 
 const autoKeys = new WeakMap<object, symbol>()
@@ -336,9 +353,13 @@ const createRow = <T>(
   if(options.serverMode) {
     // SSR rows are never reconciled; skip real Signals and effects entirely.
     const indexSignal = ssrSignal(index)
-    const staticNode = renderRow(controller.render, item, indexSignal, true) as Node
+    const { serverText } = renderRow(controller.render, item, indexSignal, true)
+    // On the server a row is already-serialized markup, not a DOM node: append it
+    // raw so the parent element does not escape it a second time.
+    const staticNode = new ServerRaw(serverText ?? "") as unknown as Node
     return {
       key: keyOf(controller, item),
+      nodes: [staticNode],
       node: staticNode,
       index: indexSignal,
       patchable: true,
@@ -387,17 +408,21 @@ const createRow = <T>(
   } as Signal<number>
 
   const anchor = options.anchor!
-  let node: Node | null = options.initialNode ?? null
+  // A row owns a *range* of sibling nodes: a fragment row (dt + dd, two <li>s,
+  // …) contributes several. Tracking only the first would leave the rest of the
+  // row in the DOM forever once it is replaced or removed.
+  let nodes: Array<Node> = options.initialNode === undefined ? [] : [options.initialNode]
+  const firstRendered = options.initialNode === undefined ? null : options.initialNode
   let firstRun = true
-  let patchable = node === null ? true : !hasBoundSubtree(node)
+  let patchable = firstRendered === null ? true : !hasBoundSubtree(firstRendered)
 
   const row: Row<T> = {
     key: keyOf(controller, item),
-    get node(): Node {
-      return node!
+    get nodes(): Array<Node> {
+      return nodes
     },
-    set node(value: Node) {
-      node = value
+    get node(): Node {
+      return nodes[0]!
     },
     index: indexRef,
     patchable,
@@ -405,43 +430,68 @@ const createRow = <T>(
     dispose: (): void => {},
   }
 
+  /** Replaces the row's real nodes with `rendered`, in place when possible. */
+  const swapNodes = (rendered: Array<Node>): void => {
+    const parent = anchor.parentNode
+    const current = nodes
+    if(parent !== null && current.length > 0) {
+      const reference = current[0]!
+      for(const node of rendered) {
+        parent.insertBefore(node, reference)
+      }
+      for(const node of current) {
+        node.parentNode?.removeChild(node)
+      }
+    }
+    for(const node of current) {
+      runCleanupsFor(node)
+    }
+    nodes = rendered
+  }
+
   // Fine-grained: the effect re-runs when signals read during render change,
   // or when update() replaces the item and calls handle.run().
   const handle: ReactiveHandle = createEffect((): void => {
     const boundBefore = takeBoundGeneration()
-    const rendered = renderRow(controller.render, currentItem, indexRef, false) as Node
+    const rendered = renderRow(controller.render, currentItem, indexRef, false)
     const renderedPatchable = takeBoundGeneration() === boundBefore
+    const nextNodes = rendered.nodes
 
     if(firstRun) {
       firstRun = false
-      if(node === null) {
-        node = rendered
+      if(nodes.length === 0) {
+        nodes = nextNodes
         patchable = renderedPatchable
         row.patchable = patchable
         return
       }
-      runCleanupsFor(rendered as object)
-      patchable = !hasBoundSubtree(node)
+      // Hydration adopted these nodes already; the throwaway tree is discarded.
+      for(const node of nextNodes) {
+        runCleanupsFor(node)
+      }
+      patchable = !nodes.some((node) => hasBoundSubtree(node))
       row.patchable = patchable
       return
     }
 
-    if(rendered !== node) {
-      const current = node as Node
-      if(!tryPatchRow(current, rendered, patchable, renderedPatchable)) {
-        const parent = anchor.parentNode
-        if(parent) {
-          parent.insertBefore(rendered, current)
-          parent.removeChild(current)
-        }
-        runCleanupsFor(current)
-        node = rendered
-        patchable = renderedPatchable
-        row.patchable = patchable
-      } else {
-        runCleanupsFor(rendered as object)
+        // A single-node row can be patched in place; ranges are always swapped.
+    if(nodes.length === 1 && nextNodes.length === 1) {
+      const current = nodes[0]!
+      const next = nextNodes[0]!
+      if(next === current) {
+        return
+      }
+      if(tryPatchRow(current, next, patchable, renderedPatchable)) {
+        runCleanupsFor(next)
+        return
       }
     }
+    if(nextNodes.length === nodes.length && nextNodes.every((node: Node, index: number) => node === nodes[index])) {
+      return
+    }
+    swapNodes(nextNodes)
+    patchable = renderedPatchable
+    row.patchable = patchable
   })
 
   row.update = (nextItem: T, nextIndex: number): void => {
@@ -463,7 +513,7 @@ const createRow = <T>(
 
   row.dispose = (): void => {
     handle.dispose()
-    if(node !== null) {
+    for(const node of nodes) {
       runCleanupsFor(node)
     }
   }
@@ -544,13 +594,13 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
     // Insert after the last existing row (or after the anchor when empty).
     const boundary: Node | null =
         oldRows.length > 0
-            ? oldRows[oldRows.length - 1]!.node.nextSibling
+            ? lastNodeOf(oldRows[oldRows.length - 1]!).nextSibling
             : anchor.nextSibling
     const fragment = parent ? document.createDocumentFragment() : null
     for(let index = prefix; index < nextItems.length; index++) {
       const row = createRow(controller, nextItems[index] as T, index, { anchor })
       nextRows.push(row)
-      fragment?.append(row.node)
+      fragment?.append(...row.nodes)
     }
     if(parent && fragment) {
       parent.insertBefore(fragment, boundary)
@@ -567,7 +617,7 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
     for(let index = prefix; index < oldRows.length; index++) {
       const row = oldRows[index]!
       row.dispose()
-      row.node.parentNode?.removeChild(row.node)
+      removeRow(row)
     }
     const nextRows = oldRows.slice(0, prefix)
     for(let index = 0; index < nextRows.length; index++) {
@@ -619,12 +669,12 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
       lastOldRow === undefined
           ? anchor.nextSibling
           : suffix > 0
-              ? oldRows[oldRows.length - suffix]!.node
-              : lastOldRow.node.nextSibling
+              ? oldRows[oldRows.length - suffix]!.nodes[0]!
+              : lastNodeOf(lastOldRow).nextSibling
 
   for(const row of remaining) {
     row.dispose()
-    row.node.parentNode?.removeChild(row.node)
+    removeRow(row)
   }
 
   // Minimal-move reorder within the middle.
@@ -693,10 +743,10 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
       const row = middleNextRows[position]!
       if(keptPositions.has(position)) {
         flushPending()
-        boundary = row.node
+        boundary = row.nodes[0]!
         continue
       }
-      pending.push(row.node)
+      pending.push(...row.nodes)
     }
     flushPending()
   }
@@ -719,21 +769,39 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
   controller.rows = nextRows
 }
 
+/** What one row render produced: its real nodes. */
+interface RowRender {
+  nodes: Array<Node>
+  /** Server-mode renders return serialized text instead of nodes. */
+  serverText: string | null
+}
+
 const renderRow = <T>(
   render: (item: T, index: Signal<number>) => Child,
   item: T,
   indexSignal: Signal<number>,
   serverMode: boolean,
-): unknown => {
-  const rendered = render(item, indexSignal)
+): RowRender => {
+  const rendered = render(item, indexSignal) as Child
   if(rendered === null || rendered === undefined || typeof rendered === "boolean") {
     throw new TypeError("each() render must return a single element")
   }
   if(typeof rendered === "string" || typeof rendered === "number") {
     if(serverMode) {
-      return String(rendered)
+      return { nodes: [], serverText: String(rendered) }
     }
-    return document.createTextNode(String(rendered))
+    return { nodes: [document.createTextNode(String(rendered))], serverText: null }
   }
-  return rendered
+  if((rendered as Node).nodeType === 11) {
+    // A JSX fragment row: its children are moved out on insertion, so take the
+    // snapshot now and treat the row as a range of siblings.
+    const fragment = rendered as DocumentFragment
+    return { nodes: [...fragment.childNodes], serverText: null }
+  }
+  if(serverMode) {
+    // Server rows are appended as serialized text, so pass it through as well.
+    const node = rendered as { serialize?: () => string }
+    return { nodes: [rendered as Node], serverText: node.serialize === undefined ? "" : node.serialize() }
+  }
+  return { nodes: [rendered as Node], serverText: null }
 }

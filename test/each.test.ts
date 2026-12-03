@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { test } from "node:test"
 import { installDom, ShimElement } from "./dom-shim.ts"
 import { each, render, Signal, tags, unmount, type Signal as SignalType } from "../src/index.ts"
+import { Fragment, jsx } from "../src/jsx-runtime.ts"
 
 installDom()
 
@@ -411,4 +412,31 @@ test("a callback that never reads the index still works", () => {
         .filter((text) => text !== ""),
     ["b", "a"],
   )
+})
+
+test("a fragment row keeps all of its nodes", () => {
+  // A row that renders a JSX fragment contributes several siblings (dt + dd).
+  // Only the first node used to be tracked, so updating or removing the row left
+  // the rest of it in the DOM forever.
+  const items = new Signal<readonly { id: number, term: string, definition: string }[]>([
+    { id: 1, term: "a", definition: "b" },
+  ])
+  const list = tags.dl({}, each(
+    (items as Signal<readonly { id: number, term: string, definition: string }[]>),
+    (item) => jsx(Fragment, { children: [tags.dt({}, item.term), tags.dd({}, item.definition)] }) as never,
+    { key: (item) => item.id },
+  ))
+  const container = document.createElement("div")
+  container.append(list)
+
+  const rows = () => (list as unknown as ShimElement).childNodes
+      .filter((node): node is ShimElement => ["DT", "DD"].includes((node as ShimElement).tagName))
+      .map((node) => `${node.tagName}:${node.textContent}`)
+  assert.deepEqual(rows(), ["DT:a", "DD:b"])
+
+  items.value = [{ id: 1, term: "a", definition: "b2" }]
+  assert.deepEqual(rows(), ["DT:a", "DD:b2"], "the replaced row must leave no nodes behind")
+
+  items.value = []
+  assert.deepEqual(rows(), [], "removing the row must remove every node of it")
 })
