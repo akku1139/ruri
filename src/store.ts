@@ -1,4 +1,4 @@
-import { Signal } from "./signal.ts"
+import { batch, Signal } from "./signal.ts"
 
 /**
  * A shallow reactive store: property reads are tracked inside effects and
@@ -21,14 +21,27 @@ const RAW = Symbol("ruri.store.raw")
 
 const stores = new WeakMap<object, { proxy: object; signals: Map<PropertyKey, Signal<unknown>> }>()
 
+/** Properties whose value comes from an own getter or setter. */
+const isAccessor = (target: object, prop: PropertyKey): boolean => {
+  const descriptor = Reflect.getOwnPropertyDescriptor(target, prop)
+  return descriptor !== undefined && (descriptor.get !== undefined || descriptor.set !== undefined)
+}
+
+/**
+ * Returns the notification channel for `prop`.
+ *
+ * `compute` supplies the value; a store property caches it (plain data), while an
+ * accessor must be re-read every time - so it passes the accessor itself and the
+ * value is only used to prime the signal.
+ */
 const signalFor = (
     owner: Map<PropertyKey, Signal<unknown>>,
-    target: object,
     prop: PropertyKey,
+    compute: () => unknown,
 ): Signal<unknown> => {
   let propertySignal = owner.get(prop)
   if(propertySignal === undefined) {
-    propertySignal = new Signal(Reflect.get(target, prop, target))
+    propertySignal = new Signal(compute())
     owner.set(prop, propertySignal)
   }
   return propertySignal
@@ -42,21 +55,59 @@ export const createStore = <T extends object>(target: T): T => {
 
   const signals = new Map<PropertyKey, Signal<unknown>>()
 
-  const proxy = new Proxy(target, {
-    get(_target, prop) {
+  const proxy: T = new Proxy(target, {
+    get(_target, prop, receiver) {
       if(prop === RAW) {
         return target
       }
-      return signalFor(signals, target, prop).value
+      // `Reflect.get(target, prop, target)` runs a getter with `this === target`,
+      // i.e. *outside* this proxy: `get fullName() { return this.first + … }`
+      // then reads plain data and none of those reads are tracked. Passing the
+      // receiver keeps `this` inside the proxy so nested reads are recorded.
+      const read = (): unknown => Reflect.get(target, prop, receiver)
+      const channel = signalFor(signals, prop, read)
+      if(isAccessor(target, prop)) {
+        // Subscribe the current effect, then read the value fresh: a getter
+        // derives from other properties and must never be cached.
+        void channel.value
+        return read()
+      }
+      return channel.value
     },
     set(_target, prop, value) {
-      signalFor(signals, target, prop).value = value
-      Reflect.set(target, prop, value)
+      // Write first: a setter may reject or coerce the value, and a frozen
+      // property makes Reflect.set return false. Publishing the signal before
+      // knowing what the object actually holds desynchronizes the two.
+      //
+      // The receiver is the proxy so `this` inside a setter is the proxy too:
+      // `set v(x) { this._v = x }` then routes through this trap and updates the
+      // signal for `_v` as well.
+      if(!Reflect.set(target, prop, value, proxy)) {
+        return false
+      }
+      // Re-read: a setter may have clamped or transformed the value.
+      const stored = Reflect.get(target, prop, proxy)
+      // One write is one update round: an effect that reads both the property and
+      // an accessor derived from it must run once, not twice.
+      batch(() => {
+        signalFor(signals, prop, () => stored).value = stored
+        // Any write invalidates every accessor that derives from this object's
+        // properties (`get fullName() { return this.first + … }`). They are not
+        // cached, so notifying them all is cheap and always correct.
+        for(const [key, propertySignal] of signals) {
+          if(key !== prop && isAccessor(target, key)) {
+            propertySignal.value = Reflect.get(target, key, proxy)
+          }
+        }
+      })
       return true
     },
     deleteProperty(_target, prop) {
-      signalFor(signals, target, prop).value = undefined
-      return Reflect.deleteProperty(target, prop)
+      if(!Reflect.deleteProperty(target, prop)) {
+        return false
+      }
+      signalFor(signals, prop, () => undefined).value = undefined
+      return true
     },
   })
 
