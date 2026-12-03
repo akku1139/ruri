@@ -38,11 +38,26 @@ export const renderToString = (node: Child | Node): string => {
  * Serializes a tree built on the server into a web stream of HTML chunks.
  * The opening tag of every element is emitted before its children, so the
  * first bytes reach the client as early as possible.
+ *
+ * Accepts everything {@link renderToString} accepts: a server tree whose
+ * `serialize()` is not progressive (a custom `ServerChild`) is emitted as one
+ * chunk instead of throwing, so the documented `ServerChild` contract holds for
+ * both entry points.
  */
 export const renderToStream = (node: Node | ServerChild): ReadableStream<Uint8Array> => {
   const chunks = (node as unknown as { serializeChunks?: () => Generator<string> }).serializeChunks
   if(typeof chunks !== "function") {
-    throw new TypeError("renderToStream expects an element created on the server")
+    if(typeof (node as ServerChild).serialize !== "function") {
+      throw new TypeError("renderToStream expects an element created on the server")
+    }
+    // No progressive serializer: emit the whole subtree as a single chunk.
+    const html = (node as ServerChild).serialize()
+    return new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(html))
+        controller.close()
+      },
+    })
   }
 
   const iterator = chunks.call(node)

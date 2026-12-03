@@ -142,3 +142,24 @@ test("a streaming response does not buffer the whole body", async () => {
     server.close()
   }
 })
+
+test("renderToStream accepts any ServerChild", async () => {
+  // The type says ServerChild (anything with serialize()); the implementation
+  // demanded serializeChunks() and threw otherwise.
+  const { renderToStream } = await import("../src/server/renderToString.ts")
+  const custom = { serialize: () => "<p>custom</p>" }
+  const response = new Response(renderToStream(custom))
+  assert.equal(await response.text(), "<p>custom</p>")
+})
+
+test("renderToStream keeps streaming a progressive tree", async () => {
+  const { renderToStream } = await import("../src/server/renderToString.ts")
+  const { tags } = await import("../src/tags.ts")
+  const response = new Response(renderToStream(tags.div({}, tags.p({}, "hi"))))
+  assert.equal(await response.text(), "<div><p>hi</p></div>")
+})
+
+test("renderToStream rejects a value that is not a server tree", async () => {
+  const { renderToStream } = await import("../src/server/renderToString.ts")
+  assert.throws(() => renderToStream({} as never), /expects an element created on the server/)
+})
