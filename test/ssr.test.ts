@@ -181,3 +181,41 @@ test("portal content with a signal serializes on the server", () => {
     "<div>2</div>",
   )
 })
+
+// --- attribute & comment injection -----------------------------------------
+
+test("an attribute name cannot smuggle in further attributes", () => {
+  // `data-x onmouseover` would serialize as two attributes, the second a real
+  // event handler.
+  assert.throws(
+    () => tags.div({ "data-x onmouseover": "alert(1)" } as never),
+    /invalid attribute name/,
+  )
+})
+
+test("valid framework attribute names still work", () => {
+  const html = renderToString(tags.div({
+    "data-state": "open",
+    "aria-expanded": "true",
+    "data-nested-key": "1",
+    "xlink:href": "#a",
+  } as never))
+  assert.equal(html, `<div data-state="open" aria-expanded="true" data-nested-key="1" xlink:href="#a"></div>`)
+})
+
+test("serialization refuses an invalid attribute name", async () => {
+  // Defence in depth: the element could be built by something other than the tag
+  // factory (direct ServerElement use), so the sink validates as well.
+  const { ServerElement } = await import("../src/server/index.ts")
+  const element = new ServerElement("div")
+  element.setAttribute("ok", "1")
+  element.setAttribute("bad onmouseover", "alert(1)")
+  assert.equal(element.serialize(), `<div ok="1"></div>`)
+})
+
+test("comment data cannot close the comment", async () => {
+  const { ServerComment } = await import("../src/server/index.ts")
+  const html = new ServerComment("a --> <script>alert(1)</script>").serialize()
+  assert.doesNotMatch(html.slice(4, -3), /-->/)
+  assert.equal(html, `<!--a - -> <script>alert(1)</script>-->`)
+})

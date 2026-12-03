@@ -1,5 +1,6 @@
 import type { Signal } from "../signal.ts"
 import { escapeHTML } from "../utils/escape.ts"
+import { isValidAttributeName } from "../utils/html.ts"
 
 // https://html.spec.whatwg.org/multipage/syntax.html#void-elements
 const VOID_ELEMENTS = new Set([
@@ -88,6 +89,12 @@ export class ServerElement {
   private serializeAttributes(): string {
     let attributes = ""
     for(const name in this.attributes) {
+      // An attribute *name* cannot be escaped: a name containing whitespace
+      // serializes as several attributes, so `data-x onmouseover` becomes a real
+      // `onmouseover`. Drop anything that is not a single valid name.
+      if(!isValidAttributeName(name)) {
+        continue
+      }
       const value = this.attributes[name]!
       attributes += value === "" ? ` ${name}` : ` ${name}="${escapeHTML(value)}"`
     }
@@ -182,7 +189,10 @@ export class ServerComment {
   readonly data: string
 
   constructor(data: string) {
-    this.data = data
+    // "-->" inside the data would close the comment early and turn the rest of
+    // the string into markup. There is no escape sequence inside a comment, so
+    // the only safe transformation is to break up the terminator.
+    this.data = String(data).replaceAll("--", "- -")
   }
 
   serializeInto(out: Array<string>): void {

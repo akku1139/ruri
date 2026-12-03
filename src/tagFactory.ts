@@ -5,6 +5,7 @@ import { Signal } from "./signal.ts"
 import { HYDRATION_MARKER, ServerComment, ServerElement, ServerFragment, ServerRaw, ServerText } from "./server/element.ts"
 import type { AllElementTagNameMap, Child, Children, ElementAttributes, SignalLike } from "./types.ts"
 import { registerCleanup } from "./utils/cleanup.ts"
+import { isValidAttributeName } from "./utils/html.ts"
 import { applyStyleObject, styleObjectToString } from "./utils/style.ts"
 
 const HTML_NAMESPACE = "http://www.w3.org/1999/xhtml"
@@ -448,6 +449,11 @@ const buildServerElement = (
     const value = props[name]
     if(value === undefined) {
       continue
+    }
+    if(!isValidAttributeName(name)) {
+      // An invalid name cannot be serialized safely (it would split into several
+      // attributes); failing loudly beats dropping the prop silently.
+      throw new TypeError(`invalid attribute name ${JSON.stringify(name)} on <${tagName}>`)
     }
     if(hydrating) {
       (element.hydrationProps ??= []).push([name, value])
