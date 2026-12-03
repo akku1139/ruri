@@ -48,6 +48,24 @@ interface Row<T> {
 /** Last node of a row range (the anchor for "insert after this row"). */
 const lastNodeOf = (row: Row<any>): Node => row.nodes[row.nodes.length - 1]!
 
+/**
+ * The node a new row goes after, for a list ending with `rows`.
+ *
+ * A row may render nothing (an empty fragment), so the last *rendered* node is
+ * not necessarily the last row's: scanning back keeps the append position
+ * correct, and falls back to the anchor when no row rendered anything.
+ */
+const tailNodeOf = (rows: Array<Row<any>>, anchor: Comment): Node | null => {
+  for(let index = rows.length - 1; index >= 0; index--) {
+    const nodes = rows[index]!.nodes
+    if(nodes.length > 0) {
+      return nodes[nodes.length - 1]!
+    }
+  }
+  // Nothing rendered at all: insert right after the anchor.
+  return anchor
+}
+
 /** Removes every node of `row` from its parent. */
 const removeRow = (row: Row<any>): void => {
   for(const node of row.nodes) {
@@ -694,10 +712,9 @@ const reconcile = <T>(anchor: Comment, controller: EachController<T>): void => {
   if(suffix === 0 && middleOldLen === 0 && middleNewLen > 0) {
     const nextRows: Array<Row<T>> = oldRows.slice()
     // Insert after the last existing row (or after the anchor when empty).
-    const boundary: Node | null =
-        oldRows.length > 0
-            ? lastNodeOf(oldRows[oldRows.length - 1]!).nextSibling
-            : anchor.nextSibling
+    // `.nextSibling` of the last rendered node: an empty row renders nothing, so
+    // the last row's own node list may be empty.
+    const boundary: Node | null = tailNodeOf(oldRows, anchor)?.nextSibling ?? null
     const fragment = parent ? document.createDocumentFragment() : null
     for(let index = prefix; index < nextItems.length; index++) {
       const row = createRow(controller, nextItems[index] as T, index, { anchor })

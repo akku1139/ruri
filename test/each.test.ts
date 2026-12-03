@@ -4,6 +4,7 @@ import { installDom, ShimElement } from "./dom-shim.ts"
 import { each, onCleanup, render, Signal, tags, unmount, type Signal as SignalType } from "../src/index.ts"
 import { Fragment, jsx } from "../src/jsx-runtime.ts"
 import { registerCleanup } from "../src/utils/cleanup.ts"
+import type { Child } from "../src/types.ts"
 
 installDom()
 
@@ -596,4 +597,36 @@ test("teardown keeps disposing rows after one of them throws", () => {
 
   assert.throws(() => unmount(container), /row a cleanup boom/)
   assert.deepEqual([...released].sort(), ["a", "b", "c"], "every row must be released")
+})
+
+test("a list ending in an empty row still appends", () => {
+  // An empty fragment row renders no node, so `lastNodeOf()` was undefined and the
+  // append fast path silently dropped the new rows.
+  interface Row { id: number, empty: boolean }
+  const render = (row: Row): Child => (row.empty ? jsx(Fragment, { children: [] }) : tags.li({}, "x")) as never
+  const items = new Signal<readonly Row[]>([{ id: 1, empty: true }])
+  const list = tags.ul({}, each(items, render, { key: (row: Row) => row.id }))
+  const container = document.createElement("div")
+  container.append(list)
+
+  items.value = [{ id: 1, empty: true }, { id: 2, empty: false }]
+
+  const items_ = (list as unknown as ShimElement).childNodes
+      .filter((node) => (node as ShimElement).tagName === "LI")
+  assert.equal(items_.length, 1, "the appended row must be rendered")
+})
+
+test("a list whose rows all render nothing appends once one does", () => {
+  interface Row { id: number, empty: boolean }
+  const render = (row: Row): Child => (row.empty ? jsx(Fragment, { children: [] }) : tags.li({}, "x")) as never
+  const items = new Signal<readonly Row[]>([{ id: 1, empty: true }, { id: 2, empty: true }])
+  const list = tags.ul({}, each(items, render, { key: (row: Row) => row.id }))
+  const container = document.createElement("div")
+  container.append(list)
+  assert.equal((list as unknown as ShimElement).childNodes.length, 1, "only the anchor so far")
+
+  items.value = [{ id: 1, empty: true }, { id: 2, empty: true }, { id: 3, empty: false }]
+  const rendered = (list as unknown as ShimElement).childNodes
+      .filter((node) => (node as ShimElement).tagName === "LI")
+  assert.equal(rendered.length, 1)
 })
