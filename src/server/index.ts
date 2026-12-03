@@ -3,6 +3,7 @@ import * as http from "node:http"
 import * as path from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { respond } from "../internal/respond.ts"
 import { RPC_ENDPOINT } from "../rpc.ts"
 export { collectStyles } from "../css.ts"
 export { RPC_ENDPOINT }
@@ -199,35 +200,6 @@ const buildContextBase = (
     return new Response(null, { status, headers: { location } })
   },
 })
-
-const respond = async (response: http.ServerResponse, result: Response | string): Promise<void> => {
-  if(typeof result === "string") {
-    response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
-    response.end(result)
-    return
-  }
-
-  const headers: Record<string, string> = {}
-  result.headers.forEach((value, key) => {
-    headers[key] = value
-  })
-  response.writeHead(result.status, headers)
-
-  const body = result.body
-  if(body === null) {
-    response.end()
-    return
-  }
-  const reader = body.getReader()
-  for(;;) {
-    const { done, value } = await reader.read()
-    if(done) {
-      break
-    }
-    response.write(value)
-  }
-  response.end()
-}
 
 const sendServerError = (response: http.ServerResponse): void => {
   if(response.headersSent) {

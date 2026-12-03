@@ -89,3 +89,56 @@ test("a rejected slot does not break the stream", async () => {
   assert.match(assembled, /t\.innerHTML="";/)
   assert.doesNotMatch(assembled, /boom/)
 })
+
+test("a streaming response does not buffer the whole body", async () => {
+  // Real sockets are required here: the point is that a slow consumer stops the
+  // producer. If the adapter ignored write()'s return value, the producer would
+  // run to completion long before the client read anything.
+  const { createApp } = await import("../src/server/index.ts")
+  const CHUNKS = 200
+  const chunk = new Uint8Array(64 * 1024) // 12.8 MB total, far beyond one buffer
+  let produced = 0
+  const stream = new ReadableStream<Uint8Array>({
+    pull: (controller) => {
+      if(produced >= CHUNKS) {
+        controller.close()
+        return
+      }
+      produced++
+      controller.enqueue(chunk)
+    },
+  })
+
+  const app = createApp()
+  app.get("/big", () => new Response(stream, { headers: { "content-type": "application/octet-stream" } }))
+  const server = app.listen(0)
+  const port = (server.address() as { port: number }).port
+
+  try {
+    const response = await fetch(`http://127.0.0.1:${port}/big`)
+    assert.equal(response.status, 200)
+
+    // Read the first chunk, then stall: the server must be waiting on the socket,
+    // not sitting on the whole body.
+    const reader = response.body!.getReader()
+    await reader.read()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    assert.ok(produced < CHUNKS, `the server produced all ${produced} chunks while the client stalled`)
+
+    // Drain the rest so the server can finish.
+    let received = 0
+    for(;;) {
+      const { done, value } = await reader.read()
+      if(done) {
+        break
+      }
+      received += value!.length
+    }
+    // Node may coalesce/emit the body in different chunk sizes; what matters is
+    // that the whole stream arrives.
+    assert.ok(received >= CHUNKS * chunk.length - 64 * 1024, `received ${received} bytes`)
+  } finally {
+    server.closeAllConnections()
+    server.close()
+  }
+})
