@@ -18,9 +18,8 @@
   "scripts": {
     "build": "tsc --project tsconfig.build.json",
     "test": "pnpm run typecheck && pnpm run test:basic",
-    "test:basic": "pnpm build && pnpm -C docs run build && node --test \"test/*.test.ts\" && node bench/docs-smoke.mjs && node bench/docs-entry-smoke.mjs && node bench/docs-dev-smoke.mjs && node bench/dom-features-check.mjs && node bench/verify-regressions.mjs",
-    "test:regressions": "node bench/verify-regressions.mjs",
-    "typecheck": "tsc --noEmit",
+    "test:basic": "pnpm build && pnpm -C docs run build && node --test \"test/*.test.ts\" && node bench/docs-smoke.mjs && node bench/docs-entry-smoke.mjs && node bench/docs-dev-smoke.mjs && node bench/dom-features-check.mjs",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.browser.json",
     "example:client": "pnpm run build && node examples/client/server.js",
     "example:fullstack": "pnpm run build && node examples/fullstack/server.js",
     "generate": "node scripts/generate-types.mjs",

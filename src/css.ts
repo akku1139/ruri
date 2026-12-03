@@ -1,4 +1,3 @@
-import { AsyncLocalStorage } from "node:async_hooks"
 import { styleObjectToString } from "./utils/style.ts"
 
 /**
@@ -15,14 +14,35 @@ import { styleObjectToString } from "./utils/style.ts"
  * variable only works while renders are strictly sequential - overlapping ones
  * interleaved their writes.)
  */
-const frames = new AsyncLocalStorage<Map<string, string>>()
+/**
+ * Contract a per-render style frame is stored through.
+ *
+ * The browser never renders twice concurrently and has no `AsyncLocalStorage`,
+ * so this stays a plain function pointer: the server bundle
+ * (`ruri/server`) installs one backed by `node:async_hooks`, and everything the
+ * browser loads (`ruri`) stays free of Node builtins.
+ */
+type FrameStore = {
+  run<T>(registry: Map<string, string>, fn: () => T | Promise<T>): T | Promise<T>
+  current(): Map<string, string> | undefined
+}
 
-/** Rules outside any frame (server code that never entered one). */
+/** Rules outside any frame (a registry that is never scoped per render). */
 const rootRegistry = new Map<string, string>()
 const injected = new Set<string>()
 
+let frameStore: FrameStore | null = null
+
+/**
+ * Installs the per-render frame storage. Called by `ruri/server`; while it is
+ * unset every write goes to one registry, which is what the browser wants.
+ */
+export const setStyleFrameStore = (store: FrameStore): void => {
+  frameStore = store
+}
+
 /** The registry the current async context writes to. */
-const registry = (): Map<string, string> => frames.getStore() ?? rootRegistry
+const registry = (): Map<string, string> => frameStore?.current() ?? rootRegistry
 
 const hashString = (input: string): string => {
   let hash = 0x811c9dc5
@@ -91,7 +111,7 @@ export const css = (style: Record<string, string | number>, options?: CssOptions
  * promise settles.
  */
 export const withStyleFrame = <T>(fn: () => T | Promise<T>): T | Promise<T> =>
-  frames.run(new Map(), fn)
+  frameStore === null ? fn() : frameStore.run(new Map(), fn)
 
 /** All rules registered by the current render, ready to embed in a `<style>`. */
 export const collectStyles = (): string => [...registry().values()].join("\n")

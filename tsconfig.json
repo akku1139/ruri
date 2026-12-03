@@ -31,9 +31,11 @@
     "noImplicitAny": true,
 
     "skipLibCheck": false,
-    "types": [
-      "node"
-    ]
+    // Server code uses node: builtins, so the baseline includes Node types.
+    // Browser reachability is checked separately by tsconfig.browser.json, which
+    // is the config that catches a stray `node:` import in `ruri` itself.
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "types": ["node"]
   },
   "exclude": [
     "dist",

@@ -5,6 +5,8 @@ import { fileURLToPath } from "node:url"
 
 import { respond } from "../internal/respond.ts"
 import { RPC_ENDPOINT } from "../rpc.ts"
+// Installs the per-render style frames (node:async_hooks) for this entry point.
+import "./styleFrames.ts"
 export { collectStyles } from "../css.ts"
 export { RPC_ENDPOINT }
 export { createSlot, slotPlaceholder, streamSlots, type Slot } from "./stream.ts"

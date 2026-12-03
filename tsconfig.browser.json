@@ -1,0 +1,33 @@
+{
+  // The browser bundle: everything `ruri` imports at runtime.
+  //
+  // Separate from the build config so a Node builtin (or a Node global) that
+  // sneaks into browser-reachable code fails typecheck instead of breaking
+  // `import "ruri"` in a real browser - something no Node test can see.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": []
+  },
+  "include": [
+    "src/index.ts",
+    "src/signal.ts",
+    "src/render.ts",
+    "src/each.ts",
+    "src/store.ts",
+    "src/resource.ts",
+    "src/router.ts",
+    "src/rpc.ts",
+    "src/css.ts",
+    "src/tagFactory.ts",
+    "src/tags.ts",
+    "src/types.ts",
+    "src/portal.ts",
+    "src/context.ts",
+    "src/errorBoundary.ts",
+    "src/jsx-runtime.ts",
+    "src/generated/**/*.ts",
+    "src/utils/**/*.ts",
+    "src/internal/hydrationState.ts"
+  ]
+}

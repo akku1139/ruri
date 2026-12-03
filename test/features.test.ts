@@ -145,3 +145,31 @@ test("new server-side helpers are exported from the root entry", async () => {
     assert.equal(typeof (root as Record<string, unknown>)[name], "function", `${name} must be exported`)
   }
 })
+
+test("the browser entry imports no Node builtins", async () => {
+  // `import "ruri"` runs in a browser, where `node:*` does not exist. A Node test
+  // environment cannot notice such an import (it resolves fine there), so check
+  // the module graph of the built browser entry explicitly.
+  const { readFile } = await import("node:fs/promises")
+  const path = await import("node:path")
+  const root = new URL("../dist/", import.meta.url).pathname
+
+  const seen = new Set<string>()
+  const offenders: Array<string> = []
+  const walk = async (file: string): Promise<void> => {
+    if(seen.has(file)) {
+      return
+    }
+    seen.add(file)
+    const source = await readFile(file, "utf8")
+    for(const match of source.matchAll(/(?:from|import)\s+"(node:[^"]+)"/g)) {
+      offenders.push(`${path.relative(root, file)} imports ${match[1]}`)
+    }
+    for(const match of source.matchAll(/from\s+"(\.[^"]+)"/g)) {
+      await walk(path.resolve(path.dirname(file), match[1]!))
+    }
+  }
+  await walk(path.join(root, "index.js"))
+
+  assert.deepEqual(offenders, [], `browser-reachable code must not import Node builtins:\n${offenders.join("\n")}`)
+})

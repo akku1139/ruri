@@ -3,9 +3,8 @@
   "compilerOptions": {
     "rootDir": "./src/",
     "outDir": "./dist/",
-    "types": [
-      "node"
-    ]
+    // Server modules (src/server/**, src/internal/respond.ts) use node: builtins.
+    "types": ["node"]
   },
   "include": [
     "src/**/*.ts"

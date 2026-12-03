@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { installDom, ShimElement, uninstallDom } from "./dom-shim.ts"
+// Importing the server entry installs the per-render frame store, exactly as a
+// real server does; css.ts itself stays free of node: builtins.
+import "../src/server/styleFrames.ts"
 import { collectStyles, css } from "../src/css.ts"
 import * as cssModule from "../src/css.ts"
 

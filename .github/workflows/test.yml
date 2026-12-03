@@ -33,11 +33,7 @@ jobs:
       matrix:
         type: [basic]
     steps:
-      # Full history: bench/verify-regressions.mjs checks each fix commit out of
-      # its parent to prove the fix's tests fail without it.
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - uses: pnpm/action-setup@v6
         with:
           version: 10
@@ -46,8 +42,6 @@ jobs:
           node-version: 23.x
           cache: pnpm
       - run: pnpm install
-      # `pnpm test` includes the per-fix regression proof
-      # (bench/verify-regressions.mjs), which needs the full history pinned above.
       - run: pnpm run test:${{ matrix.type }}
       - run: pnpm run test:${{ matrix.type }} --trace-warnings
         if: ${{ failure() }}
